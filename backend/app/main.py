@@ -1,5 +1,6 @@
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from app.auth.router import auth_router
 from app.core.config import get_settings
 from app.core.errors import register_exception_handlers
 
@@ -17,6 +18,7 @@ def create_app() -> FastAPI:
         allow_headers=["*"],
     )
     register_exception_handlers(app)
+    app.include_router(auth_router, prefix="/api/v1")
 
     @app.get("/api/v1/health")
     def health():

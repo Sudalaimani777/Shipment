@@ -6,10 +6,11 @@ from sqlalchemy import Engine, create_engine, event, text
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
+from app.auth.models import User
 from app.core.config import get_settings
 from app.core.database import Base, get_db
 from app.main import create_app
-import app.auth.models  # noqa: F401
+from app.seed import seed_defaults
 import app.warehouses.models  # noqa: F401
 import app.carriers.models  # noqa: F401
 import app.shipments.models  # noqa: F401
@@ -95,3 +96,22 @@ def client(db_session):
     app.dependency_overrides[get_db] = lambda: db_session
     with TestClient(app) as tc:
         yield tc
+
+
+@pytest.fixture()
+def seed_users(db_session):
+    """Seed default users and return a role -> User mapping."""
+    seed_defaults(db_session)
+    users = db_session.query(User).all()
+    return {user.role: user for user in users}
+
+
+def auth_headers(client: TestClient, email: str, password: str) -> dict[str, str]:
+    """Authenticate via the login endpoint and return Bearer auth headers."""
+    response = client.post(
+        "/api/v1/auth/login",
+        json={"email": email, "password": password},
+    )
+    assert response.status_code == 200, f"Login failed for {email}: {response.text}"
+    token = response.json()["access_token"]
+    return {"Authorization": f"Bearer {token}"}
