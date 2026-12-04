@@ -115,13 +115,16 @@ describe("Auth, Navigation, Role Guards & Settings", () => {
     localStorage.clear();
   });
 
-  it("redirects unauthenticated visits to /shipments and /settings to /login", async () => {
+  it("redirects unauthenticated visits to /shipments to /login", async () => {
     renderWithProviders(["/shipments"]);
     expect(await screen.findByRole("heading", { name: /Shipment Portal/i })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /Sign In/i })).toBeInTheDocument();
+  });
 
+  it("redirects unauthenticated visits to /settings to /login", async () => {
     renderWithProviders(["/settings"]);
-    expect(screen.getAllByRole("button", { name: /Sign In/i }).length).toBeGreaterThan(0);
+    expect(await screen.findByRole("heading", { name: /Shipment Portal/i })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Sign In/i })).toBeInTheDocument();
   });
 
   it("submits /login form, calls POST /api/v1/auth/login, stores token, and navigates to /shipments", async () => {
