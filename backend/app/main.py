@@ -1,8 +1,7 @@
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
-from starlette.exceptions import HTTPException as StarletteHTTPException
 from app.core.config import get_settings
-from app.core.errors import error_response, register_exception_handlers
+from app.core.errors import register_exception_handlers
 
 
 def create_app() -> FastAPI:
@@ -18,11 +17,6 @@ def create_app() -> FastAPI:
         allow_headers=["*"],
     )
     register_exception_handlers(app)
-
-    @app.exception_handler(StarletteHTTPException)
-    async def handle_starlette_http(_request, exc: StarletteHTTPException):
-        code = "NOT_FOUND" if exc.status_code == 404 else "HTTP_ERROR"
-        return error_response(exc.status_code, code, str(exc.detail))
 
     @app.get("/api/v1/health")
     def health():
