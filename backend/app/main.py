@@ -1,8 +1,11 @@
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
-from starlette.exceptions import HTTPException as StarletteHTTPException
+from app.auth.router import auth_router
+from app.carriers.router import carriers_router
 from app.core.config import get_settings
-from app.core.errors import error_response, register_exception_handlers
+from app.core.errors import register_exception_handlers
+from app.shipments.router import shipments_router
+from app.warehouses.router import warehouses_router
 
 
 def create_app() -> FastAPI:
@@ -18,11 +21,10 @@ def create_app() -> FastAPI:
         allow_headers=["*"],
     )
     register_exception_handlers(app)
-
-    @app.exception_handler(StarletteHTTPException)
-    async def handle_starlette_http(_request, exc: StarletteHTTPException):
-        code = "NOT_FOUND" if exc.status_code == 404 else "HTTP_ERROR"
-        return error_response(exc.status_code, code, str(exc.detail))
+    app.include_router(auth_router, prefix="/api/v1")
+    app.include_router(warehouses_router, prefix="/api/v1")
+    app.include_router(carriers_router, prefix="/api/v1")
+    app.include_router(shipments_router, prefix="/api/v1")
 
     @app.get("/api/v1/health")
     def health():

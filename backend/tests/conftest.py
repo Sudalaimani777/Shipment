@@ -1,0 +1,117 @@
+import os
+from pathlib import Path
+import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy import Engine, create_engine, event, text
+from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.orm import sessionmaker
+from sqlalchemy.pool import StaticPool
+from app.auth.models import User
+from app.core.config import get_settings
+from app.core.database import Base, get_db
+from app.main import create_app
+from app.seed import seed_defaults
+import app.warehouses.models  # noqa: F401
+import app.carriers.models  # noqa: F401
+import app.shipments.models  # noqa: F401
+
+_PLACEHOLDER_MARKERS = ("YOUR_POSTGRES_PASSWORD", "REPLACE_WITH")
+BACKEND_ROOT = Path(__file__).resolve().parents[1]
+
+
+def _is_placeholder_url(url: str | None) -> bool:
+    if not url:
+        return True
+    return any(marker in url for marker in _PLACEHOLDER_MARKERS)
+
+
+def _create_sqlite_memory_engine() -> Engine:
+    engine = create_engine(
+        "sqlite:///:memory:",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
+
+    @event.listens_for(engine, "connect")
+    def _enable_sqlite_foreign_keys(dbapi_connection, _connection_record) -> None:
+        cursor = dbapi_connection.cursor()
+        cursor.execute("PRAGMA foreign_keys=ON")
+        cursor.close()
+
+    return engine
+
+
+def _build_test_engine() -> Engine:
+    test_url = os.environ.get("TEST_DATABASE_URL") or get_settings().test_database_url
+    if not _is_placeholder_url(test_url):
+        kwargs = {"pool_pre_ping": True}
+        if test_url.startswith("postgresql"):
+            kwargs["connect_args"] = {"connect_timeout": 2}
+        candidate = create_engine(test_url, **kwargs)
+        try:
+            with candidate.connect() as conn:
+                conn.execute(text("SELECT 1"))
+            return candidate
+        except SQLAlchemyError:
+            candidate.dispose()
+
+    return _create_sqlite_memory_engine()
+
+
+@pytest.fixture(scope="session")
+def test_engine():
+    engine = _build_test_engine()
+    Base.metadata.drop_all(bind=engine)
+    Base.metadata.create_all(bind=engine)
+    yield engine
+    Base.metadata.drop_all(bind=engine)
+    engine.dispose()
+
+
+@pytest.fixture()
+def db_session(test_engine):
+    TestingSession = sessionmaker(
+        bind=test_engine,
+        autoflush=False,
+        autocommit=False,
+        expire_on_commit=False,
+    )
+    session = TestingSession()
+    try:
+        yield session
+    finally:
+        session.close()
+        with test_engine.begin() as conn:
+            if test_engine.dialect.name == "postgresql":
+                for table in reversed(Base.metadata.sorted_tables):
+                    conn.execute(text(f'TRUNCATE TABLE "{table.name}" RESTART IDENTITY CASCADE'))
+            else:
+                for table in reversed(Base.metadata.sorted_tables):
+                    conn.execute(text(f'DELETE FROM "{table.name}"'))
+
+
+@pytest.fixture()
+def client(db_session):
+    app = create_app()
+    app.dependency_overrides[get_db] = lambda: db_session
+    with TestClient(app) as tc:
+        yield tc
+
+
+@pytest.fixture()
+def seed_users(db_session):
+    """Seed default users and return a role -> User mapping."""
+    seed_defaults(db_session)
+    users = db_session.query(User).all()
+    return {user.role: user for user in users}
+
+
+def auth_headers(client: TestClient, email: str, password: str) -> dict[str, str]:
+    """Authenticate via the login endpoint and return Bearer auth headers."""
+    response = client.post(
+        "/api/v1/auth/login",
+        json={"email": email, "password": password},
+    )
+    assert response.status_code == 200, f"Login failed for {email}: {response.text}"
+    token = response.json()["access_token"]
+    return {"Authorization": f"Bearer {token}"}

@@ -1,7 +1,15 @@
 from typing import Any
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import FastAPI, Request
+from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
+from starlette.exceptions import HTTPException as StarletteHTTPException
+
+_HTTP_STATUS_CODES = {
+    401: "UNAUTHORIZED",
+    403: "FORBIDDEN",
+    404: "NOT_FOUND",
+}
 
 
 class AppError(Exception):
@@ -25,15 +33,20 @@ def register_exception_handlers(app: FastAPI) -> None:
     async def handle_app_error(_: Request, exc: AppError) -> JSONResponse:
         return error_response(exc.status_code, exc.code, exc.message, exc.details)
 
-    @app.exception_handler(HTTPException)
-    async def handle_http_error(_: Request, exc: HTTPException) -> JSONResponse:
-        code = "NOT_FOUND" if exc.status_code == 404 else "HTTP_ERROR"
-        if exc.status_code == 401:
-            code = "UNAUTHORIZED"
-        elif exc.status_code == 403:
-            code = "FORBIDDEN"
+    @app.exception_handler(StarletteHTTPException)
+    async def handle_http_error(_: Request, exc: StarletteHTTPException) -> JSONResponse:
+        code = _HTTP_STATUS_CODES.get(exc.status_code, "HTTP_ERROR")
         return error_response(exc.status_code, code, str(exc.detail))
 
     @app.exception_handler(RequestValidationError)
     async def handle_validation_error(_: Request, exc: RequestValidationError) -> JSONResponse:
-        return error_response(422, "VALIDATION_ERROR", "Request validation failed", exc.errors())
+        return error_response(
+            422,
+            "VALIDATION_ERROR",
+            "Request validation failed",
+            jsonable_encoder(exc.errors()),
+        )
+
+    @app.exception_handler(Exception)
+    async def handle_unexpected_error(_: Request, _exc: Exception) -> JSONResponse:
+        return error_response(500, "INTERNAL_ERROR", "An unexpected internal error occurred")

@@ -1,0 +1,191 @@
+from datetime import date, datetime
+from uuid import UUID
+from fastapi import APIRouter, Body, Depends, Query, Response, status
+from fastapi.responses import StreamingResponse
+from sqlalchemy.orm import Session
+from app.auth.models import User
+from app.carriers.repository import CarrierRepository
+from app.core.database import get_db
+from app.core.deps import get_current_user, require_roles
+from app.shipments.models import Shipment
+from app.shipments.repository import ShipmentRepository
+from app.shipments.schemas import (
+    AdvanceTrackingRequest,
+    BookShipmentRequest,
+    RateQuoteOut,
+    RateQuoteRequest,
+    ShipmentCreate,
+    ShipmentDetailOut,
+    ShipmentFilterParams,
+    ShipmentListOut,
+    ShipmentUpdate,
+    SortDirection,
+    SortField,
+)
+from app.shipments.service import ShipmentService
+from app.warehouses.repository import RecipientAddressRepository, WarehouseRepository
+
+router = APIRouter(tags=["shipments"])
+shipments_router = router
+
+
+def get_shipment_service(db: Session = Depends(get_db)) -> ShipmentService:
+    """Construct the ShipmentService with request-scoped repositories."""
+    return ShipmentService(
+        shipment_repo=ShipmentRepository(db),
+        warehouse_repo=WarehouseRepository(db),
+        recipient_repo=RecipientAddressRepository(db),
+        carrier_repo=CarrierRepository(db),
+    )
+
+
+def get_shipment_filters(
+    q: str | None = Query(default=None),
+    status_filter: str | None = Query(default=None, alias="status"),
+    carrier_code: str | None = Query(default=None),
+    warehouse_id: UUID | None = Query(default=None),
+    date_from: date | datetime | None = Query(default=None),
+    date_to: date | datetime | None = Query(default=None),
+    sort_by: SortField = Query(default="created_at"),
+    sort_dir: SortDirection = Query(default="desc"),
+) -> ShipmentFilterParams:
+    """Parse and normalize listing and export query filter parameters."""
+    return ShipmentFilterParams(
+        q=q,
+        status=status_filter,
+        carrier_code=carrier_code,
+        warehouse_id=warehouse_id,
+        date_from=date_from,
+        date_to=date_to,
+        sort_by=sort_by,
+        sort_dir=sort_dir,
+    )
+
+
+@router.post("/shipments/rates", response_model=list[RateQuoteOut])
+def quote_rates(
+    payload: RateQuoteRequest,
+    _user: User = Depends(require_roles("admin", "operator")),
+    service: ShipmentService = Depends(get_shipment_service),
+) -> list[RateQuoteOut]:
+    """Quote and sort shipping rates across enabled carriers (admin and operator)."""
+    return service.quote_rates(payload)
+
+
+@router.get("/shipments", response_model=ShipmentListOut)
+def list_shipments(
+    page: int = Query(default=1, ge=1),
+    page_size: int = Query(default=20, ge=1, le=100),
+    filters: ShipmentFilterParams = Depends(get_shipment_filters),
+    _user: User = Depends(get_current_user),
+    service: ShipmentService = Depends(get_shipment_service),
+) -> ShipmentListOut:
+    """Search, filter, sort, and paginate shipments (all authenticated roles)."""
+    return service.list_shipments(filters, page=page, page_size=page_size)
+
+
+@router.get("/shipments/export")
+def export_shipments(
+    filters: ShipmentFilterParams = Depends(get_shipment_filters),
+    _user: User = Depends(get_current_user),
+    service: ShipmentService = Depends(get_shipment_service),
+) -> StreamingResponse:
+    """Stream filtered shipments as a downloadable CSV file (all authenticated roles)."""
+    csv_text = service.export_shipments_csv(filters)
+    return StreamingResponse(
+        iter([csv_text.encode("utf-8")]),
+        media_type="text/csv",
+        headers={"Content-Disposition": 'attachment; filename="shipments.csv"'},
+    )
+
+
+@router.post("/shipments", response_model=ShipmentDetailOut, status_code=status.HTTP_201_CREATED)
+def create_shipment(
+    payload: ShipmentCreate,
+    current_user: User = Depends(require_roles("admin", "operator")),
+    service: ShipmentService = Depends(get_shipment_service),
+) -> Shipment:
+    """Create a draft shipment or immediately book a label (admin and operator)."""
+    return service.create_shipment(payload, current_user)
+
+
+@router.get("/shipments/{shipment_id}", response_model=ShipmentDetailOut)
+def get_shipment(
+    shipment_id: UUID,
+    _user: User = Depends(get_current_user),
+    service: ShipmentService = Depends(get_shipment_service),
+) -> Shipment:
+    """Retrieve shipment details and chronological event timeline (all authenticated roles)."""
+    return service.get_shipment(shipment_id)
+
+
+@router.patch("/shipments/{shipment_id}", response_model=ShipmentDetailOut)
+def update_shipment(
+    shipment_id: UUID,
+    payload: ShipmentUpdate,
+    current_user: User = Depends(require_roles("admin", "operator")),
+    service: ShipmentService = Depends(get_shipment_service),
+) -> Shipment:
+    """Update a draft shipment (admin and operator)."""
+    return service.update_shipment(shipment_id, payload, current_user)
+
+
+@router.post("/shipments/{shipment_id}/book", response_model=ShipmentDetailOut)
+def book_shipment(
+    shipment_id: UUID,
+    payload: BookShipmentRequest,
+    current_user: User = Depends(require_roles("admin", "operator")),
+    service: ShipmentService = Depends(get_shipment_service),
+) -> Shipment:
+    """Book a draft shipment with a selected carrier and service level (admin and operator)."""
+    return service.book_shipment(shipment_id, payload, current_user)
+
+
+@router.post("/shipments/{shipment_id}/void", response_model=ShipmentDetailOut)
+def void_shipment(
+    shipment_id: UUID,
+    current_user: User = Depends(require_roles("admin", "operator")),
+    service: ShipmentService = Depends(get_shipment_service),
+) -> Shipment:
+    """Void a draft or pre-pickup shipment and cancel it (admin and operator)."""
+    return service.void_shipment(shipment_id, current_user)
+
+
+@router.post(
+    "/shipments/{shipment_id}/clone",
+    response_model=ShipmentDetailOut,
+    status_code=status.HTTP_201_CREATED,
+)
+def clone_shipment(
+    shipment_id: UUID,
+    current_user: User = Depends(require_roles("admin", "operator")),
+    service: ShipmentService = Depends(get_shipment_service),
+) -> Shipment:
+    """Clone an existing shipment into a new draft (admin and operator)."""
+    return service.clone_shipment(shipment_id, current_user)
+
+
+@router.post("/shipments/{shipment_id}/advance-tracking", response_model=ShipmentDetailOut)
+def advance_tracking(
+    shipment_id: UUID,
+    payload: AdvanceTrackingRequest = Body(default_factory=AdvanceTrackingRequest),
+    current_user: User = Depends(require_roles("admin", "operator")),
+    service: ShipmentService = Depends(get_shipment_service),
+) -> Shipment:
+    """Advance simulated carrier tracking by one step (admin and operator)."""
+    return service.advance_tracking(shipment_id, payload, current_user)
+
+
+@router.get("/shipments/{shipment_id}/label.pdf")
+def download_label_pdf(
+    shipment_id: UUID,
+    _user: User = Depends(get_current_user),
+    service: ShipmentService = Depends(get_shipment_service),
+) -> Response:
+    """Generate and return the 4x6-inch shipping label PDF (all authenticated roles)."""
+    filename, pdf_bytes = service.generate_label_pdf(shipment_id)
+    return Response(
+        content=pdf_bytes,
+        media_type="application/pdf",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
