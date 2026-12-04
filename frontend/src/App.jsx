@@ -5,16 +5,9 @@ import { AppShell } from "./components/AppShell";
 import { ToastProvider } from "./components/ToastProvider";
 import { LoginPage } from "./pages/LoginPage";
 import { SettingsPage } from "./pages/SettingsPage";
+import { ShipmentCreatePage } from "./pages/ShipmentCreatePage";
+import { ShipmentDetailPage } from "./pages/ShipmentDetailPage";
 import { ShipmentListPage } from "./pages/ShipmentListPage";
-
-function PlaceholderPage({ title, description }) {
-  return (
-    <div className="rounded-xl border border-slate-200 bg-white p-8 shadow-2xs">
-      <h1 className="text-2xl font-semibold tracking-tight text-slate-900">{title}</h1>
-      <p className="mt-2 text-sm text-slate-600">{description}</p>
-    </div>
-  );
-}
 
 export function AppRoutes() {
   return (
@@ -33,10 +26,7 @@ export function AppRoutes() {
           path="/shipments/new"
           element={
             <RoleGuard roles={["admin", "operator"]} fallback={<Navigate to="/shipments" replace />}>
-              <PlaceholderPage
-                title="Create Shipment"
-                description="Multi-step shipment builder and carrier quote selector."
-              />
+              <ShipmentCreatePage />
             </RoleGuard>
           }
         />
@@ -44,22 +34,11 @@ export function AppRoutes() {
           path="/shipments/:id/edit"
           element={
             <RoleGuard roles={["admin", "operator"]} fallback={<Navigate to="/shipments" replace />}>
-              <PlaceholderPage
-                title="Edit Shipment"
-                description="Update draft shipment details before label generation."
-              />
+              <ShipmentCreatePage />
             </RoleGuard>
           }
         />
-        <Route
-          path="/shipments/:id"
-          element={
-            <PlaceholderPage
-              title="Shipment Detail"
-              description="Label preview, tracking timeline, and lifecycle actions."
-            />
-          }
-        />
+        <Route path="/shipments/:id" element={<ShipmentDetailPage />} />
         <Route path="/settings" element={<SettingsPage />} />
       </Route>
       <Route path="*" element={<Navigate to="/shipments" replace />} />
