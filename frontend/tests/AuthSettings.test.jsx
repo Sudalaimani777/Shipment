@@ -167,7 +167,8 @@ describe("Auth, Navigation, Role Guards & Settings", () => {
 
     expect(await screen.findByRole("heading", { name: /^Shipments$/i })).toBeInTheDocument();
     expect(screen.getByText("Portal Admin")).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: /\+ New Shipment/i })).toBeInTheDocument();
+    const nav = screen.getByRole("navigation", { name: /Main navigation/i });
+    expect(within(nav).getByRole("link", { name: /\+ New Shipment/i })).toBeInTheDocument();
   });
 
   it("renders read-only Settings for viewer and hides + New Shipment and Users & Roles tab", async () => {

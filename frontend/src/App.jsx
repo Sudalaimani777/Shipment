@@ -5,6 +5,7 @@ import { AppShell } from "./components/AppShell";
 import { ToastProvider } from "./components/ToastProvider";
 import { LoginPage } from "./pages/LoginPage";
 import { SettingsPage } from "./pages/SettingsPage";
+import { ShipmentListPage } from "./pages/ShipmentListPage";
 
 function PlaceholderPage({ title, description }) {
   return (
@@ -27,15 +28,7 @@ export function AppRoutes() {
         }
       >
         <Route index element={<Navigate to="/shipments" replace />} />
-        <Route
-          path="/shipments"
-          element={
-            <PlaceholderPage
-              title="Shipments"
-              description="Shipment queue and dispatch management workspace."
-            />
-          }
-        />
+        <Route path="/shipments" element={<ShipmentListPage />} />
         <Route
           path="/shipments/new"
           element={
