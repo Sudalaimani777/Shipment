@@ -773,4 +773,74 @@ describe("ShipmentCreatePage & ShipmentDetailPage", () => {
     expect(await screen.findByRole("heading", { name: /^Shipments$/i })).toBeInTheDocument();
     expect(screen.queryByRole("heading", { name: /Edit Shipment/i })).not.toBeInTheDocument();
   });
+
+  it("resets form, parcel, origin, and rate state when navigating from /shipments/:id/edit to /shipments/new", async () => {
+    const nonDefaultDraft = {
+      ...DRAFT_SHIPMENT_DETAIL,
+      origin_warehouse_id: "wh-1",
+    };
+
+    const fetchMock = vi.fn().mockImplementation((url, init) => {
+      if (url.endsWith("/auth/me")) return jsonResponse(OPERATOR_USER);
+      if (url.includes("/warehouses")) return jsonResponse(SAMPLE_WAREHOUSES);
+      if (url.includes("/parcel-presets")) return jsonResponse(SAMPLE_PRESETS);
+      if (url.includes("/recipient-addresses")) return jsonResponse(SAMPLE_RECIPIENTS);
+      if (url.endsWith("/shipments/shp-draft-202") && (!init?.method || init.method === "GET")) {
+        return jsonResponse(nonDefaultDraft);
+      }
+      if (url.endsWith("/shipments/rates") && init?.method === "POST") {
+        return jsonResponse(SAMPLE_QUOTES);
+      }
+      return jsonResponse({}, 404);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    renderRoute(["/shipments/shp-draft-202/edit"]);
+
+    expect(await screen.findByRole("heading", { name: /Edit Shipment/i })).toBeInTheDocument();
+    await waitFor(() => {
+      expect(screen.getByLabelText(/Contact Name/i).value).toBe("Alice Smith");
+      expect(screen.getByLabelText(/Origin Warehouse/i).value).toBe("wh-1");
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: /Get Rates/i }));
+    expect(await screen.findByRole("radiogroup", { name: /Available carrier rates/i })).toBeInTheDocument();
+
+    // Navigate from /shipments/:id/edit -> /shipments/new via header navigation link
+    fireEvent.click(screen.getByRole("link", { name: /\+ New Shipment/i }));
+
+    expect(await screen.findByRole("heading", { name: /Create Shipment/i })).toBeInTheDocument();
+    await waitFor(() => {
+      expect(screen.getByLabelText(/Origin Warehouse/i).value).toBe("wh-2");
+    });
+    expect(screen.getByLabelText(/Contact Name/i).value).toBe("");
+    expect(screen.getByLabelText(/Order Reference/i).value).toBe("");
+    expect(screen.getByLabelText(/Length \(cm\)/i).value).toBe("");
+    expect(screen.getByLabelText(/Weight \(kg\)/i).value).toBe("");
+    expect(screen.queryByRole("radiogroup", { name: /Available carrier rates/i })).not.toBeInTheDocument();
+    expect(screen.getByLabelText(/Save recipient to address book/i)).toBeInTheDocument();
+  });
+
+  it("displays an error alert banner when fetching active warehouses fails", async () => {
+    const fetchMock = vi.fn().mockImplementation((url) => {
+      if (url.endsWith("/auth/me")) return jsonResponse(OPERATOR_USER);
+      if (url.includes("/warehouses")) {
+        return jsonResponse(
+          { error: { code: "SERVER_ERROR", message: "Warehouse service unavailable" } },
+          500
+        );
+      }
+      if (url.includes("/parcel-presets")) return jsonResponse(SAMPLE_PRESETS);
+      if (url.includes("/recipient-addresses")) return jsonResponse(SAMPLE_RECIPIENTS);
+      return jsonResponse({}, 404);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    renderRoute(["/shipments/new"]);
+
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent(/Warehouse service unavailable/i);
+    expect(screen.getByRole("button", { name: /Get Rates/i })).toBeDisabled();
+    expect(screen.getByRole("button", { name: /Book & Generate Label/i })).toBeDisabled();
+  });
 });

@@ -201,9 +201,36 @@ export function ShipmentCreatePage() {
     let cancelled = false;
     setLoadingPage(true);
     setLoadError("");
+    setWarehouses([]);
+    setPresets([]);
+    setSavedRecipients([]);
+    setRecipientSearch("");
+    hasSearchedRef.current = false;
+    setSelectedRecipientId("");
+    setSelectedPresetId("");
+    setOriginWarehouseId("");
+    setFallbackOriginSnapshot(null);
+    setOrderReference("");
+    setRecipient(EMPTY_RECIPIENT);
+    setParcel(EMPTY_PARCEL);
+    setSaveRecipient(false);
+    setDraftMeta(null);
+    setErrors({ originWarehouseId: "", recipient: {}, parcel: {} });
+    setRateError("");
+    setSubmitError("");
+    setRates([]);
+    setRatesRequested(false);
+    setSelectedQuoteKey("");
+    setSubmittingMode(null);
 
     const requests = [
-      apiFetch("/warehouses?active_only=true").catch(() => []),
+      apiFetch("/warehouses?active_only=true").catch((err) => {
+        throw new Error(
+          err?.message
+            ? `Failed to load active origin warehouses: ${err.message}`
+            : "Failed to load active origin warehouses."
+        );
+      }),
       apiFetch("/parcel-presets?active_only=true").catch(() => []),
       apiFetch("/recipient-addresses").catch(() => []),
     ];
@@ -243,7 +270,7 @@ export function ShipmentCreatePage() {
           const defaultWarehouse =
             safeWarehouses.find((wh) => wh.is_default) || safeWarehouses[0] || null;
           if (defaultWarehouse) {
-            setOriginWarehouseId((prev) => prev || defaultWarehouse.id);
+            setOriginWarehouseId(defaultWarehouse.id);
           }
         }
       })

@@ -1,4 +1,4 @@
-import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
+import { BrowserRouter, Navigate, Route, Routes, useParams } from "react-router-dom";
 import { AuthProvider } from "./auth/AuthContext";
 import { ProtectedRoute, RoleGuard } from "./auth/RoleGuard";
 import { AppShell } from "./components/AppShell";
@@ -8,6 +8,11 @@ import { SettingsPage } from "./pages/SettingsPage";
 import { ShipmentCreatePage } from "./pages/ShipmentCreatePage";
 import { ShipmentDetailPage } from "./pages/ShipmentDetailPage";
 import { ShipmentListPage } from "./pages/ShipmentListPage";
+
+function ShipmentEditRoute() {
+  const { id } = useParams();
+  return <ShipmentCreatePage key={id || "edit"} />;
+}
 
 export function AppRoutes() {
   return (
@@ -26,7 +31,7 @@ export function AppRoutes() {
           path="/shipments/new"
           element={
             <RoleGuard roles={["admin", "operator"]} fallback={<Navigate to="/shipments" replace />}>
-              <ShipmentCreatePage />
+              <ShipmentCreatePage key="create" />
             </RoleGuard>
           }
         />
@@ -34,7 +39,7 @@ export function AppRoutes() {
           path="/shipments/:id/edit"
           element={
             <RoleGuard roles={["admin", "operator"]} fallback={<Navigate to="/shipments" replace />}>
-              <ShipmentCreatePage />
+              <ShipmentEditRoute />
             </RoleGuard>
           }
         />
