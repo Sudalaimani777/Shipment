@@ -5,6 +5,7 @@ from alembic.config import Config
 from sqlalchemy import create_engine, inspect
 from app.auth.models import User
 from app.carriers.models import CarrierConfig
+from app.core.config import get_settings
 from app.seed import seed_defaults
 from app.shipments.models import Shipment, ShipmentEvent
 from app.warehouses.models import ParcelPreset, Warehouse
@@ -67,6 +68,47 @@ def test_alembic_upgrade_creates_all_seven_tables(tmp_path):
         "shipment_events",
     }
     assert expected_tables.issubset(table_names)
+
+
+def test_alembic_upgrade_handles_percent_encoded_database_url(tmp_path, monkeypatch, capsys):
+    db_url = f"sqlite:///{(tmp_path / 'test%40db.sqlite').as_posix()}"
+    monkeypatch.setenv("DATABASE_URL", db_url)
+    get_settings.cache_clear()
+    try:
+        cfg = Config(str(BACKEND_ROOT / "alembic.ini"))
+        cfg.set_main_option("script_location", str(BACKEND_ROOT / "alembic"))
+
+        command.upgrade(cfg, "head")
+
+        engine = create_engine(db_url)
+        try:
+            table_names = set(inspect(engine).get_table_names())
+        finally:
+            engine.dispose()
+
+        assert {
+            "users",
+            "warehouses",
+            "recipient_addresses",
+            "parcel_presets",
+            "carrier_configs",
+            "shipments",
+            "shipment_events",
+        }.issubset(table_names)
+
+        # Also verify offline SQL generation with percent-encoded PostgreSQL credentials (%40, %21, %25)
+        monkeypatch.setenv(
+            "DATABASE_URL",
+            "postgresql+psycopg://user:p%40ss%21w%25rd@localhost:5432/shipment_portal",
+        )
+        get_settings.cache_clear()
+        cfg_offline = Config(str(BACKEND_ROOT / "alembic.ini"))
+        cfg_offline.set_main_option("script_location", str(BACKEND_ROOT / "alembic"))
+        command.upgrade(cfg_offline, "head", sql=True)
+        captured = capsys.readouterr()
+        assert "CREATE TABLE shipments" in captured.out
+    finally:
+        get_settings.cache_clear()
 
 
 def test_shipment_and_events_cascade_delete(db_session):
