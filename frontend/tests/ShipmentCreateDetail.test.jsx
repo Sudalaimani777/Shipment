@@ -843,4 +843,98 @@ describe("ShipmentCreatePage & ShipmentDetailPage", () => {
     expect(screen.getByRole("button", { name: /Get Rates/i })).toBeDisabled();
     expect(screen.getByRole("button", { name: /Book & Generate Label/i })).toBeDisabled();
   });
+
+  it("discards stale POST /shipments/rates response when a rate-affecting field changes while request is in-flight", async () => {
+    let resolveRates;
+    const pendingRatesPromise = new Promise((resolve) => {
+      resolveRates = resolve;
+    });
+
+    const fetchMock = vi.fn().mockImplementation((url, init) => {
+      if (url.endsWith("/auth/me")) return jsonResponse(OPERATOR_USER);
+      if (url.includes("/warehouses")) return jsonResponse(SAMPLE_WAREHOUSES);
+      if (url.includes("/parcel-presets")) return jsonResponse(SAMPLE_PRESETS);
+      if (url.includes("/recipient-addresses")) return jsonResponse(SAMPLE_RECIPIENTS);
+      if (url.endsWith("/shipments/rates") && init?.method === "POST") {
+        return pendingRatesPromise;
+      }
+      return jsonResponse({}, 404);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    renderRoute(["/shipments/new"]);
+
+    const warehouseSelect = await screen.findByLabelText(/Origin Warehouse/i);
+    await waitFor(() => expect(warehouseSelect.value).toBe("wh-2"));
+
+    fireEvent.change(screen.getByLabelText(/Parcel Preset/i), { target: { value: "preset-2" } });
+    fillValidRecipientForm();
+
+    // Start Get Rates request and leave it in-flight
+    fireEvent.click(screen.getByRole("button", { name: /Get Rates/i }));
+    await waitFor(() => {
+      expect(fetchMock.mock.calls.some(([u]) => u.endsWith("/shipments/rates"))).toBe(true);
+    });
+
+    // Edit weight_kg while POST /shipments/rates is still pending
+    fireEvent.change(screen.getByLabelText(/Weight \(kg\)/i), { target: { value: "5.00" } });
+
+    // Now resolve the stale rate request
+    resolveRates({
+      ok: true,
+      status: 200,
+      json: async () => SAMPLE_QUOTES,
+    });
+
+    // Flush microtasks and ensure stale quotes do NOT render
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: /Get Rates/i })).toBeEnabled();
+    });
+    expect(screen.queryByRole("radiogroup", { name: /Available carrier rates/i })).not.toBeInTheDocument();
+  });
+
+  it("disables inputs and action buttons while GET /shipments/:id is pending in edit mode", async () => {
+    let resolveDraft;
+    const pendingDraftPromise = new Promise((resolve) => {
+      resolveDraft = resolve;
+    });
+
+    const fetchMock = vi.fn().mockImplementation((url, init) => {
+      if (url.endsWith("/auth/me")) return jsonResponse(OPERATOR_USER);
+      if (url.includes("/warehouses")) return jsonResponse(SAMPLE_WAREHOUSES);
+      if (url.includes("/parcel-presets")) return jsonResponse(SAMPLE_PRESETS);
+      if (url.includes("/recipient-addresses")) return jsonResponse(SAMPLE_RECIPIENTS);
+      if (url.endsWith("/shipments/shp-draft-202") && (!init?.method || init.method === "GET")) {
+        return pendingDraftPromise;
+      }
+      return jsonResponse({}, 404);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    renderRoute(["/shipments/shp-draft-202/edit"]);
+
+    expect(await screen.findByRole("heading", { name: /Edit Shipment/i })).toBeInTheDocument();
+
+    // While GET /shipments/shp-draft-202 is pending, form inputs and submit buttons are disabled
+    expect(screen.getByLabelText(/Origin Warehouse/i)).toBeDisabled();
+    expect(screen.getByLabelText(/Contact Name/i)).toBeDisabled();
+    expect(screen.getByLabelText(/Weight \(kg\)/i)).toBeDisabled();
+    expect(screen.getByRole("button", { name: /Get Rates/i })).toBeDisabled();
+    expect(screen.getByRole("button", { name: /Book & Generate Label/i })).toBeDisabled();
+    expect(screen.getByRole("button", { name: /Save Draft Changes/i })).toBeDisabled();
+
+    // Resolve draft load -> form populates and controls become enabled
+    resolveDraft({
+      ok: true,
+      status: 200,
+      json: async () => DRAFT_SHIPMENT_DETAIL,
+    });
+
+    await waitFor(() => {
+      expect(screen.getByLabelText(/Contact Name/i).value).toBe("Alice Smith");
+      expect(screen.getByLabelText(/Contact Name/i)).toBeEnabled();
+    });
+    expect(screen.getByRole("button", { name: /Get Rates/i })).toBeEnabled();
+    expect(screen.getByRole("button", { name: /Save Draft Changes/i })).toBeEnabled();
+  });
 });

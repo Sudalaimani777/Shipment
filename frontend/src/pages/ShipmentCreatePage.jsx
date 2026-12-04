@@ -191,6 +191,7 @@ export function ShipmentCreatePage() {
   const [submittingMode, setSubmittingMode] = useState(null);
 
   const hasSearchedRef = useRef(false);
+  const rateRequestIdRef = useRef(0);
 
   useEffect(() => {
     if (!canMutate) {
@@ -218,6 +219,8 @@ export function ShipmentCreatePage() {
     setErrors({ originWarehouseId: "", recipient: {}, parcel: {} });
     setRateError("");
     setSubmitError("");
+    rateRequestIdRef.current += 1;
+    setQuotingRates(false);
     setRates([]);
     setRatesRequested(false);
     setSelectedQuoteKey("");
@@ -285,6 +288,7 @@ export function ShipmentCreatePage() {
 
     return () => {
       cancelled = true;
+      rateRequestIdRef.current += 1;
     };
   }, [canMutate, id, isEditMode]);
 
@@ -350,9 +354,12 @@ export function ShipmentCreatePage() {
   );
 
   const nonDraftBlocked = Boolean(isEditMode && draftMeta?.status && draftMeta.status !== "draft");
-  const formDisabled = Boolean(submittingMode) || nonDraftBlocked || Boolean(loadError);
+  const formDisabled =
+    loadingPage || submittingMode !== null || nonDraftBlocked || Boolean(loadError);
 
   const invalidateRates = () => {
+    rateRequestIdRef.current += 1;
+    setQuotingRates(false);
     setRates([]);
     setRatesRequested(false);
     setSelectedQuoteKey("");
@@ -435,6 +442,7 @@ export function ShipmentCreatePage() {
   };
 
   const handleGetRates = async () => {
+    const reqId = ++rateRequestIdRef.current;
     setSubmitError("");
     setRateError("");
 
@@ -473,14 +481,18 @@ export function ShipmentCreatePage() {
           },
         }),
       });
+      if (rateRequestIdRef.current !== reqId) return;
       const sorted = sortQuotes(Array.isArray(response) ? response : []);
       setRates(sorted);
       setRatesRequested(true);
       setSelectedQuoteKey("");
     } catch (err) {
+      if (rateRequestIdRef.current !== reqId) return;
       setRateError(err?.message || "Failed to retrieve carrier rate quotes.");
     } finally {
-      setQuotingRates(false);
+      if (rateRequestIdRef.current === reqId) {
+        setQuotingRates(false);
+      }
     }
   };
 
@@ -691,7 +703,7 @@ export function ShipmentCreatePage() {
                   name="origin_warehouse_id"
                   value={originWarehouseId}
                   onChange={(e) => handleOriginChange(e.target.value)}
-                  disabled={formDisabled || loadingPage}
+                  disabled={formDisabled}
                   aria-invalid={errors.originWarehouseId ? "true" : undefined}
                   className={CONTROL_CLASS}
                 >
