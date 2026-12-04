@@ -1,8 +1,10 @@
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from app.auth.router import auth_router
+from app.carriers.router import carriers_router
 from app.core.config import get_settings
 from app.core.errors import register_exception_handlers
+from app.warehouses.router import warehouses_router
 
 
 def create_app() -> FastAPI:
@@ -19,6 +21,8 @@ def create_app() -> FastAPI:
     )
     register_exception_handlers(app)
     app.include_router(auth_router, prefix="/api/v1")
+    app.include_router(warehouses_router, prefix="/api/v1")
+    app.include_router(carriers_router, prefix="/api/v1")
 
     @app.get("/api/v1/health")
     def health():
