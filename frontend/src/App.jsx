@@ -3,11 +3,13 @@ import { AuthProvider } from "./auth/AuthContext";
 import { RequireAuth } from "./auth/RoleGuard";
 import { AppShell } from "./components/AppShell";
 import { ToastProvider } from "./components/ToastProvider";
+import { DashboardPage } from "./pages/DashboardPage";
 import { LoginPage } from "./pages/LoginPage";
 import { SettingsPage } from "./pages/SettingsPage";
 import { ShipmentCreatePage } from "./pages/ShipmentCreatePage";
 import { ShipmentDetailPage } from "./pages/ShipmentDetailPage";
 import { ShipmentListPage } from "./pages/ShipmentListPage";
+import { TrackingPage } from "./pages/TrackingPage";
 
 function ShipmentEditRoute() {
   const { id } = useParams();
@@ -25,8 +27,9 @@ export function AppRoutes() {
           </RequireAuth>
         }
       >
-        <Route index element={<Navigate to="/shipments" replace />} />
+        <Route index element={<DashboardPage />} />
         <Route path="/shipments" element={<ShipmentListPage />} />
+        <Route path="/tracking" element={<TrackingPage />} />
         <Route
           path="/shipments/new"
           element={
@@ -46,7 +49,7 @@ export function AppRoutes() {
         <Route path="/shipments/:id" element={<ShipmentDetailPage />} />
         <Route path="/settings" element={<SettingsPage />} />
       </Route>
-      <Route path="*" element={<Navigate to="/shipments" replace />} />
+      <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>
   );
 }

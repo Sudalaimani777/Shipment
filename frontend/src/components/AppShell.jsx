@@ -33,7 +33,7 @@ export function AppShell({ children }) {
         <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-4 px-4 py-3 sm:px-6 lg:px-8">
           <div className="flex items-center gap-6">
             <Link
-              to="/shipments"
+              to="/"
               className="flex items-center gap-2.5 text-base font-semibold tracking-tight text-slate-900"
             >
               <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-indigo-600 text-xs font-bold text-white shadow-xs">
@@ -43,8 +43,14 @@ export function AppShell({ children }) {
             </Link>
 
             <nav aria-label="Main navigation" className="flex items-center gap-1.5">
+              <NavLink to="/" end className={navLinkClass}>
+                Dashboard
+              </NavLink>
               <NavLink to="/shipments" end className={navLinkClass}>
                 Shipments
+              </NavLink>
+              <NavLink to="/tracking" className={navLinkClass}>
+                Tracking
               </NavLink>
               <RoleGuard permission="shipments:write">
                 <NavLink
