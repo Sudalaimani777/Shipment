@@ -100,9 +100,10 @@ def client(db_session):
 
 @pytest.fixture()
 def seed_users(db_session):
-    """Seed default users and return a role -> User mapping."""
+    """Seed default roles and users and return a role -> User mapping for all 5 roles."""
     seed_defaults(db_session)
     users = db_session.query(User).all()
+    assert len(users) == 5
     return {user.role: user for user in users}
 
 

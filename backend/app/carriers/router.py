@@ -6,7 +6,7 @@ from app.carriers.repository import CarrierRepository
 from app.carriers.schemas import CarrierConfigOut, CarrierConfigUpdate
 from app.carriers.service import CarrierService
 from app.core.database import get_db
-from app.core.deps import get_current_user, require_roles
+from app.core.deps import get_current_user, require_permissions
 
 router = APIRouter(tags=["carriers"])
 carriers_router = router
@@ -30,7 +30,7 @@ def list_carriers(
 def update_carrier(
     code: str,
     payload: CarrierConfigUpdate,
-    _admin: User = Depends(require_roles("admin")),
+    _admin: User = Depends(require_permissions("*")),
     service: CarrierService = Depends(get_carrier_service),
 ) -> CarrierConfig:
     """Update a carrier's availability or rate multiplier (admin only)."""
