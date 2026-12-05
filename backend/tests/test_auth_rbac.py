@@ -439,6 +439,11 @@ def test_role_without_shipments_read_is_forbidden_from_shipment_gets(client, db_
     )
     headers = {"Authorization": f"Bearer {token}"}
 
+    me_res = client.get("/api/v1/auth/me", headers=headers)
+    assert me_res.status_code == 200
+    assert me_res.json()["role"] == "AUDITOR_NO_READ"
+    assert me_res.json()["permissions"] == ["roles:read"]
+
     fake_id = uuid.uuid4()
     for path in (
         "/api/v1/shipments",

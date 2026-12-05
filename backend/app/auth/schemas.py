@@ -55,7 +55,7 @@ class UserOut(BaseModel):
     id: UUID
     email: str
     full_name: str
-    role: UserRole
+    role: str
     permissions: list[str]
     is_active: bool
     created_at: datetime

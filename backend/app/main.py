@@ -2,6 +2,8 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy import inspect
+from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.orm import Session
 from app.auth.router import auth_router
 from app.carriers.router import carriers_router
 from app.core.config import get_settings
@@ -15,11 +17,16 @@ from app.warehouses.router import warehouses_router
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     """Ensure default RBAC roles and portal seed data exist when tables are present."""
-    if inspect(engine).has_table("roles"):
-        db = SessionLocal()
-        try:
+    db: Session | None = None
+    try:
+        if inspect(engine).has_table("roles"):
+            db = SessionLocal()
             seed_defaults(db)
-        finally:
+    except SQLAlchemyError:
+        if db is not None:
+            db.rollback()
+    finally:
+        if db is not None:
             db.close()
     yield
 

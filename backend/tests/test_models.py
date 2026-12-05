@@ -6,7 +6,7 @@ from alembic import command
 from alembic.config import Config
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, inspect, text
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import sessionmaker
 from app import main as app_main
 from app.auth.models import Role, User
@@ -313,6 +313,64 @@ def test_lifespan_seeds_only_when_roles_table_exists(tmp_path, monkeypatch):
         with TestSession() as session:
             assert session.query(Role).count() == 5
             assert session.query(User).count() == 5
+    finally:
+        test_eng.dispose()
+
+
+def test_lifespan_handles_unreachable_database_gracefully(monkeypatch):
+    bad_engine = create_engine(
+        "postgresql+psycopg://postgres:bad@127.0.0.1:59999/bad",
+        connect_args={"connect_timeout": 1},
+    )
+    bad_session = sessionmaker(bind=bad_engine, autoflush=False, autocommit=False, expire_on_commit=False)
+    monkeypatch.setattr(app_main, "engine", bad_engine)
+    monkeypatch.setattr(app_main, "SessionLocal", bad_session)
+
+    try:
+        with TestClient(app_main.create_app()) as tc:
+            response = tc.get("/api/v1/health")
+            assert response.status_code == 200
+            assert response.json() == {"status": "ok"}
+    finally:
+        bad_engine.dispose()
+
+
+def test_lifespan_rolls_back_and_closes_session_on_seed_error(tmp_path, monkeypatch):
+    db_file = tmp_path / "lifespan_seed_err.db"
+    test_eng = create_engine(
+        f"sqlite:///{db_file.as_posix()}",
+        connect_args={"check_same_thread": False},
+    )
+    Base.metadata.create_all(bind=test_eng)
+    TestSession = sessionmaker(bind=test_eng, autoflush=False, autocommit=False, expire_on_commit=False)
+
+    events: list[str] = []
+
+    class TrackingSession:
+        def __init__(self):
+            self._inner = TestSession()
+
+        def rollback(self):
+            events.append("rollback")
+            self._inner.rollback()
+
+        def close(self):
+            events.append("close")
+            self._inner.close()
+
+    def failing_seed(_db):
+        raise SQLAlchemyError("simulated seed failure")
+
+    monkeypatch.setattr(app_main, "engine", test_eng)
+    monkeypatch.setattr(app_main, "SessionLocal", TrackingSession)
+    monkeypatch.setattr(app_main, "seed_defaults", failing_seed)
+
+    try:
+        with TestClient(app_main.create_app()) as tc:
+            response = tc.get("/api/v1/health")
+            assert response.status_code == 200
+            assert response.json() == {"status": "ok"}
+        assert events == ["rollback", "close"]
     finally:
         test_eng.dispose()
 
