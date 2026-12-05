@@ -62,7 +62,7 @@ class DocumentService:
         if normalized_ct not in ALLOWED_CONTENT_TYPES:
             raise AppError(
                 415,
-                "UNSUPPORTED_MEDIA_TYPE",
+                "UNSUPPORTED_FILE_TYPE",
                 f"Unsupported content type '{file.content_type or 'unknown'}'",
             )
 

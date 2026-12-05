@@ -2,9 +2,12 @@ import io
 from pathlib import Path
 import uuid
 from fastapi import UploadFile
+from fastapi.testclient import TestClient
 import pytest
+from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from app.core.errors import AppError
 from app.documents.models import ShipmentDocument
+from app.documents.repository import DocumentRepository
 from app.documents.storage import (
     ALLOWED_CONTENT_TYPES,
     MAX_DOCUMENT_BYTES,
@@ -309,7 +312,7 @@ def test_upload_validates_content_types_size_and_document_type(client, db_sessio
         )
         assert r.status_code == 201, r.text
 
-    # Unsupported content type -> 415
+    # Unsupported content type -> 415 UNSUPPORTED_FILE_TYPE
     bad_ct = client.post(
         f"/api/v1/shipments/{shipment_id}/documents",
         files={"file": ("payload.exe", b"MZ...", "application/x-msdownload")},
@@ -317,6 +320,7 @@ def test_upload_validates_content_types_size_and_document_type(client, db_sessio
         headers=admin_headers,
     )
     assert bad_ct.status_code == 415
+    assert bad_ct.json()["error"]["code"] == "UNSUPPORTED_FILE_TYPE"
 
     # Empty file -> 422 EMPTY_FILE
     empty_resp = client.post(
@@ -445,3 +449,42 @@ def test_delete_shipment_cascades_documents_and_removes_upload_directory(
     assert del_resp.status_code == 204
     assert db_session.query(ShipmentDocument).count() == 0
     assert not shipment_dir.exists()
+
+
+def test_upload_cleans_up_disk_file_when_db_save_fails(
+    client, db_session, seed_users, upload_dir: Path, monkeypatch
+):
+    admin_headers = auth_headers(client, "admin@shipmentportal.local", "Admin@123")
+    warehouse = _get_default_warehouse(db_session)
+    shipment_id = _create_shipment_via_api(client, admin_headers, warehouse.id)
+
+    def fail_integrity(_self, _doc):
+        raise IntegrityError("INSERT", {}, Exception("duplicate storage_path"))
+
+    monkeypatch.setattr(DocumentRepository, "save", fail_integrity)
+    conflict_resp = client.post(
+        f"/api/v1/shipments/{shipment_id}/documents",
+        files={"file": ("invoice.pdf", b"%PDF-1.4 payload", "application/pdf")},
+        data={"document_type": "COMMERCIAL_INVOICE"},
+        headers=admin_headers,
+    )
+    assert conflict_resp.status_code == 409
+    assert conflict_resp.json()["error"]["code"] == "CONFLICT"
+    assert db_session.query(ShipmentDocument).count() == 0
+    assert list((upload_dir / shipment_id).iterdir()) == []
+
+    def fail_db_error(_self, _doc):
+        raise SQLAlchemyError("simulated commit failure")
+
+    monkeypatch.setattr(DocumentRepository, "save", fail_db_error)
+    non_raising_client = TestClient(client.app, raise_server_exceptions=False)
+    err_resp = non_raising_client.post(
+        f"/api/v1/shipments/{shipment_id}/documents",
+        files={"file": ("bol.pdf", b"%PDF-1.4 payload", "application/pdf")},
+        data={"document_type": "BOL"},
+        headers=admin_headers,
+    )
+    assert err_resp.status_code == 500
+    assert err_resp.json()["error"]["code"] == "INTERNAL_ERROR"
+    assert db_session.query(ShipmentDocument).count() == 0
+    assert list((upload_dir / shipment_id).iterdir()) == []
