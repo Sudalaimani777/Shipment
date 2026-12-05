@@ -5,11 +5,39 @@ import { AppRoutes } from "../src/App";
 import { AuthProvider } from "../src/auth/AuthContext";
 import { ToastProvider } from "../src/components/ToastProvider";
 
-const OPERATOR_USER = {
-  id: "user-op-1",
-  email: "operator@shipmentportal.local",
-  full_name: "Dispatch Operator",
-  role: "operator",
+const ADMIN_USER = {
+  id: "user-admin-1",
+  email: "admin@shipmentportal.local",
+  full_name: "Admin",
+  role: "ADMIN",
+  permissions: ["shipments:read", "shipments:write", "shipments:status", "shipments:delete", "documents:write"],
+  is_active: true,
+};
+
+const MANAGER_USER = {
+  id: "user-mgr-1",
+  email: "manager@shipmentportal.local",
+  full_name: "Manager",
+  role: "MANAGER",
+  permissions: ["shipments:read", "shipments:write", "shipments:status", "shipments:delete", "documents:write"],
+  is_active: true,
+};
+
+const DISPATCHER_USER = {
+  id: "user-disp-1",
+  email: "dispatcher@shipmentportal.local",
+  full_name: "Dispatcher",
+  role: "DISPATCHER",
+  permissions: ["shipments:read", "shipments:write", "documents:write"],
+  is_active: true,
+};
+
+const DRIVER_USER = {
+  id: "user-driver-1",
+  email: "driver@shipmentportal.local",
+  full_name: "Driver",
+  role: "DRIVER",
+  permissions: ["shipments:read", "shipments:status"],
   is_active: true,
 };
 
@@ -17,7 +45,8 @@ const VIEWER_USER = {
   id: "user-viewer-1",
   email: "viewer@shipmentportal.local",
   full_name: "Audit Viewer",
-  role: "viewer",
+  role: "VIEWER",
+  permissions: ["shipments:read"],
   is_active: true,
 };
 
@@ -155,7 +184,7 @@ describe("ShipmentListPage (/shipments)", () => {
 
   it("renders all 9 status tabs with counts from counts_by_status and clicking a tab filters by status", async () => {
     const fetchMock = vi.fn().mockImplementation((url) => {
-      if (url.endsWith("/auth/me")) return jsonResponse(OPERATOR_USER);
+      if (url.endsWith("/auth/me")) return jsonResponse(DISPATCHER_USER);
       if (url.endsWith("/warehouses")) return jsonResponse(SAMPLE_WAREHOUSES);
       if (url.endsWith("/carriers")) return jsonResponse(SAMPLE_CARRIERS);
       if (url.includes("/shipments")) {
@@ -208,7 +237,7 @@ describe("ShipmentListPage (/shipments)", () => {
 
   it("updates query params and fetches /shipments when changing search input and carrier filter", async () => {
     const fetchMock = vi.fn().mockImplementation((url) => {
-      if (url.endsWith("/auth/me")) return jsonResponse(OPERATOR_USER);
+      if (url.endsWith("/auth/me")) return jsonResponse(DISPATCHER_USER);
       if (url.endsWith("/warehouses")) return jsonResponse(SAMPLE_WAREHOUSES);
       if (url.endsWith("/carriers")) return jsonResponse(SAMPLE_CARRIERS);
       if (url.includes("/shipments")) {
@@ -328,9 +357,9 @@ describe("ShipmentListPage (/shipments)", () => {
     });
   });
 
-  it("calls POST /shipments/{id}/clone when operator clicks Clone and navigates to edit page", async () => {
+  it("calls POST /shipments/{id}/clone when dispatcher clicks Clone and navigates to edit page", async () => {
     const fetchMock = vi.fn().mockImplementation((url, init) => {
-      if (url.endsWith("/auth/me")) return jsonResponse(OPERATOR_USER);
+      if (url.endsWith("/auth/me")) return jsonResponse(DISPATCHER_USER);
       if (url.endsWith("/warehouses")) return jsonResponse(SAMPLE_WAREHOUSES);
       if (url.endsWith("/carriers")) return jsonResponse(SAMPLE_CARRIERS);
       if (url.endsWith("/shipments/shp-1/clone") && init?.method === "POST") {
@@ -357,6 +386,7 @@ describe("ShipmentListPage (/shipments)", () => {
     renderShipmentsRoute(["/shipments"]);
 
     expect(await screen.findByText("SHP-2026-0001")).toBeInTheDocument();
+    expect(within(screen.getByRole("main")).getByRole("link", { name: /\+ New Shipment/i })).toBeInTheDocument();
 
     const row1 = screen.getByText("SHP-2026-0001").closest("tr");
     fireEvent.click(within(row1).getByRole("button", { name: /^Clone$/i }));
@@ -373,7 +403,7 @@ describe("ShipmentListPage (/shipments)", () => {
 
   it("renders pagination controls when total > page_size and fetches requested page", async () => {
     const fetchMock = vi.fn().mockImplementation((url) => {
-      if (url.endsWith("/auth/me")) return jsonResponse(OPERATOR_USER);
+      if (url.endsWith("/auth/me")) return jsonResponse(DISPATCHER_USER);
       if (url.endsWith("/warehouses")) return jsonResponse(SAMPLE_WAREHOUSES);
       if (url.endsWith("/carriers")) return jsonResponse(SAMPLE_CARRIERS);
       if (url.includes("/shipments")) {
@@ -408,7 +438,7 @@ describe("ShipmentListPage (/shipments)", () => {
 
   it("supports warehouse, date, sort filters and Clear Filters button", async () => {
     const fetchMock = vi.fn().mockImplementation((url) => {
-      if (url.endsWith("/auth/me")) return jsonResponse(OPERATOR_USER);
+      if (url.endsWith("/auth/me")) return jsonResponse(DISPATCHER_USER);
       if (url.endsWith("/warehouses")) return jsonResponse(SAMPLE_WAREHOUSES);
       if (url.endsWith("/carriers")) return jsonResponse(SAMPLE_CARRIERS);
       if (url.includes("/shipments")) {
@@ -516,5 +546,131 @@ describe("ShipmentListPage (/shipments)", () => {
     const tablist = screen.getByRole("tablist", { name: /Shipment status/i });
     fireEvent.click(within(tablist).getByRole("tab", { name: /Exception/i }));
     expect(await screen.findByText("No shipments found")).toBeInTheDocument();
+  });
+
+  it("hides + New Shipment and Clone for DRIVER while keeping Export CSV, View, and Download Label", async () => {
+    const fetchMock = vi.fn().mockImplementation((url) => {
+      if (url.endsWith("/auth/me")) return jsonResponse(DRIVER_USER);
+      if (url.endsWith("/warehouses")) return jsonResponse(SAMPLE_WAREHOUSES);
+      if (url.endsWith("/carriers")) return jsonResponse(SAMPLE_CARRIERS);
+      if (url.includes("/shipments")) {
+        return jsonResponse({
+          items: SAMPLE_SHIPMENTS,
+          total: 3,
+          page: 1,
+          page_size: 20,
+          counts_by_status: SAMPLE_COUNTS,
+        });
+      }
+      return jsonResponse({}, 404);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    renderShipmentsRoute(["/shipments"]);
+
+    expect(await screen.findByText("SHP-2026-0001")).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: /\+ New Shipment/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^Clone$/i })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Export CSV/i })).toBeInTheDocument();
+
+    const row1 = screen.getByText("SHP-2026-0001").closest("tr");
+    expect(within(row1).getByRole("link", { name: /^View$/i })).toBeInTheDocument();
+    expect(within(row1).getByRole("button", { name: /Download Label/i })).toBeInTheDocument();
+  });
+
+  it("hides Delete button for DISPATCHER, DRIVER, and VIEWER while showing it for MANAGER and ADMIN", async () => {
+    for (const user of [DISPATCHER_USER, DRIVER_USER, VIEWER_USER]) {
+      const fetchMock = vi.fn().mockImplementation((url) => {
+        if (url.endsWith("/auth/me")) return jsonResponse(user);
+        if (url.endsWith("/warehouses")) return jsonResponse(SAMPLE_WAREHOUSES);
+        if (url.endsWith("/carriers")) return jsonResponse(SAMPLE_CARRIERS);
+        if (url.includes("/shipments")) {
+          return jsonResponse({
+            items: [SAMPLE_SHIPMENTS[0]],
+            total: 1,
+            page: 1,
+            page_size: 20,
+            counts_by_status: SAMPLE_COUNTS,
+          });
+        }
+        return jsonResponse({}, 404);
+      });
+      vi.stubGlobal("fetch", fetchMock);
+
+      const { unmount } = renderShipmentsRoute(["/shipments"]);
+      expect(await screen.findByText("SHP-2026-0001")).toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: /^Delete$/i })).not.toBeInTheDocument();
+      unmount();
+    }
+
+    for (const user of [MANAGER_USER, ADMIN_USER]) {
+      const fetchMock = vi.fn().mockImplementation((url) => {
+        if (url.endsWith("/auth/me")) return jsonResponse(user);
+        if (url.endsWith("/warehouses")) return jsonResponse(SAMPLE_WAREHOUSES);
+        if (url.endsWith("/carriers")) return jsonResponse(SAMPLE_CARRIERS);
+        if (url.includes("/shipments")) {
+          return jsonResponse({
+            items: [SAMPLE_SHIPMENTS[0]],
+            total: 1,
+            page: 1,
+            page_size: 20,
+            counts_by_status: SAMPLE_COUNTS,
+          });
+        }
+        return jsonResponse({}, 404);
+      });
+      vi.stubGlobal("fetch", fetchMock);
+
+      const { unmount } = renderShipmentsRoute(["/shipments"]);
+      expect(await screen.findByText("SHP-2026-0001")).toBeInTheDocument();
+      const row1 = screen.getByText("SHP-2026-0001").closest("tr");
+      expect(within(row1).getByRole("button", { name: /^Delete$/i })).toBeInTheDocument();
+      unmount();
+    }
+  });
+
+  it("opens ConfirmDialog and calls DELETE /shipments/{id} then refreshes list when MANAGER confirms Delete", async () => {
+    let items = [...SAMPLE_SHIPMENTS];
+    const fetchMock = vi.fn().mockImplementation((url, init) => {
+      if (url.endsWith("/auth/me")) return jsonResponse(MANAGER_USER);
+      if (url.endsWith("/warehouses")) return jsonResponse(SAMPLE_WAREHOUSES);
+      if (url.endsWith("/carriers")) return jsonResponse(SAMPLE_CARRIERS);
+      if (url.endsWith("/shipments/shp-1") && init?.method === "DELETE") {
+        items = items.filter((item) => item.id !== "shp-1");
+        return Promise.resolve({ ok: true, status: 204, json: async () => null });
+      }
+      if (url.includes("/shipments")) {
+        return jsonResponse({
+          items,
+          total: items.length,
+          page: 1,
+          page_size: 20,
+          counts_by_status: SAMPLE_COUNTS,
+        });
+      }
+      return jsonResponse({}, 404);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    renderShipmentsRoute(["/shipments"]);
+
+    expect(await screen.findByText("SHP-2026-0001")).toBeInTheDocument();
+    const row1 = screen.getByText("SHP-2026-0001").closest("tr");
+    fireEvent.click(within(row1).getByRole("button", { name: /^Delete$/i }));
+
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByText(/SHP-2026-0001/i)).toBeInTheDocument();
+    fireEvent.click(within(dialog).getByRole("button", { name: /Confirm Delete/i }));
+
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenCalledWith(
+        "/api/v1/shipments/shp-1",
+        expect.objectContaining({ method: "DELETE" })
+      );
+    });
+
+    await waitFor(() => {
+      expect(screen.queryByText("SHP-2026-0001")).not.toBeInTheDocument();
+    });
   });
 });

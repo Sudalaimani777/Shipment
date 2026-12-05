@@ -9,11 +9,13 @@ from sqlalchemy.pool import StaticPool
 from app.auth.models import User
 from app.core.config import get_settings
 from app.core.database import Base, get_db
+import app.main as app_main
 from app.main import create_app
 from app.seed import seed_defaults
 import app.warehouses.models  # noqa: F401
 import app.carriers.models  # noqa: F401
 import app.shipments.models  # noqa: F401
+import app.documents.models  # noqa: F401
 
 _PLACEHOLDER_MARKERS = ("YOUR_POSTGRES_PASSWORD", "REPLACE_WITH")
 BACKEND_ROOT = Path(__file__).resolve().parents[1]
@@ -25,12 +27,11 @@ def _is_placeholder_url(url: str | None) -> bool:
     return any(marker in url for marker in _PLACEHOLDER_MARKERS)
 
 
-def _create_sqlite_memory_engine() -> Engine:
-    engine = create_engine(
-        "sqlite:///:memory:",
-        connect_args={"check_same_thread": False},
-        poolclass=StaticPool,
-    )
+def _create_sqlite_engine(url: str = "sqlite:///:memory:") -> Engine:
+    kwargs: dict[str, object] = {"connect_args": {"check_same_thread": False}}
+    if url == "sqlite:///:memory:":
+        kwargs["poolclass"] = StaticPool
+    engine = create_engine(url, **kwargs)
 
     @event.listens_for(engine, "connect")
     def _enable_sqlite_foreign_keys(dbapi_connection, _connection_record) -> None:
@@ -44,10 +45,15 @@ def _create_sqlite_memory_engine() -> Engine:
 def _build_test_engine() -> Engine:
     test_url = os.environ.get("TEST_DATABASE_URL") or get_settings().test_database_url
     if not _is_placeholder_url(test_url):
-        kwargs = {"pool_pre_ping": True}
-        if test_url.startswith("postgresql"):
-            kwargs["connect_args"] = {"connect_timeout": 2}
-        candidate = create_engine(test_url, **kwargs)
+        if test_url == "sqlite:///:memory:":
+            return _create_sqlite_engine(test_url)
+        if test_url.startswith("sqlite"):
+            candidate = _create_sqlite_engine(test_url)
+        else:
+            kwargs: dict[str, object] = {"pool_pre_ping": True}
+            if test_url.startswith("postgresql"):
+                kwargs["connect_args"] = {"connect_timeout": 2}
+            candidate = create_engine(test_url, **kwargs)
         try:
             with candidate.connect() as conn:
                 conn.execute(text("SELECT 1"))
@@ -55,7 +61,7 @@ def _build_test_engine() -> Engine:
         except SQLAlchemyError:
             candidate.dispose()
 
-    return _create_sqlite_memory_engine()
+    return _create_sqlite_engine()
 
 
 @pytest.fixture(scope="session")
@@ -90,8 +96,27 @@ def db_session(test_engine):
                     conn.execute(text(f'DELETE FROM "{table.name}"'))
 
 
+@pytest.fixture(autouse=True)
+def upload_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """Provide an isolated temporary upload directory for each test."""
+    target = tmp_path / "uploads"
+    target.mkdir(parents=True, exist_ok=True)
+    monkeypatch.setenv("UPLOAD_DIR", str(target))
+    get_settings.cache_clear()
+    yield target
+    get_settings.cache_clear()
+
+
 @pytest.fixture()
-def client(db_session):
+def client(db_session, test_engine, monkeypatch):
+    testing_session = sessionmaker(
+        bind=test_engine,
+        autoflush=False,
+        autocommit=False,
+        expire_on_commit=False,
+    )
+    monkeypatch.setattr(app_main, "engine", test_engine)
+    monkeypatch.setattr(app_main, "SessionLocal", testing_session)
     app = create_app()
     app.dependency_overrides[get_db] = lambda: db_session
     with TestClient(app) as tc:
@@ -100,9 +125,10 @@ def client(db_session):
 
 @pytest.fixture()
 def seed_users(db_session):
-    """Seed default users and return a role -> User mapping."""
+    """Seed default roles and users and return a role -> User mapping for all 5 roles."""
     seed_defaults(db_session)
     users = db_session.query(User).all()
+    assert len(users) == 5
     return {user.role: user for user in users}
 
 

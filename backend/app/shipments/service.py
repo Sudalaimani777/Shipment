@@ -3,6 +3,7 @@ import csv
 import io
 import secrets
 from datetime import datetime, timedelta
+from pathlib import Path
 from typing import Any
 from uuid import UUID
 from sqlalchemy.exc import IntegrityError
@@ -11,22 +12,27 @@ from app.carriers.base import ParcelInfo
 from app.carriers.mocks import get_carrier_provider
 from app.carriers.models import CarrierConfig
 from app.carriers.repository import CarrierRepository
+from app.core.config import get_settings
 from app.core.database import utcnow
 from app.core.errors import AppError
+from app.documents.storage import remove_shipment_dir
 from app.labels.pdf import render_label_pdf
 from app.shipments.models import Shipment, ShipmentEvent
 from app.shipments.repository import ShipmentRepository
 from app.shipments.schemas import (
     AdvanceTrackingRequest,
     BookShipmentRequest,
+    NewNumbersOut,
     RateQuoteOut,
     RateQuoteRequest,
     RecipientInput,
     ShipmentCreate,
     ShipmentFilterParams,
     ShipmentListOut,
+    ShipmentStatsOut,
     ShipmentSummaryOut,
     ShipmentUpdate,
+    StatusUpdateRequest,
 )
 from app.shipments.state_machine import validate_transition
 from app.warehouses.models import RecipientAddress, Warehouse
@@ -77,6 +83,10 @@ def _snapshot_warehouse(warehouse: Warehouse) -> dict[str, Any]:
 
 def _generate_shipment_number() -> str:
     return f"SHP-{utcnow().strftime('%Y%m%d')}-{secrets.token_hex(4).upper()}"
+
+
+def _generate_tracking_preview() -> str:
+    return f"TRK-{utcnow().strftime('%Y%m%d')}-{secrets.token_hex(4).upper()}"
 
 
 def _format_origin_location(origin_snapshot: dict[str, Any]) -> str | None:
@@ -321,6 +331,30 @@ class ShipmentService:
 
         return buffer.getvalue()
 
+    def get_stats(self) -> ShipmentStatsOut:
+        """Return dashboard KPI totals across all shipments."""
+        total_shipments, counts_by_status, total_charges = self.shipment_repo.get_stats()
+        return ShipmentStatsOut(
+            total_shipments=total_shipments,
+            counts_by_status=counts_by_status,
+            total_charges=total_charges,
+            currency="USD",
+        )
+
+    def preview_new_numbers(self) -> NewNumbersOut:
+        """Generate preview shipment and tracking number strings for the create form."""
+        return NewNumbersOut(
+            shipment_number=_generate_shipment_number(),
+            tracking_number=_generate_tracking_preview(),
+        )
+
+    def track_by_number(self, tracking_number: str) -> Shipment:
+        """Look up a shipment and its timeline by tracking number or raise 404."""
+        shipment = self.shipment_repo.get_by_tracking_number(tracking_number, with_events=True)
+        if shipment is None:
+            raise AppError(404, "NOT_FOUND", "Shipment not found")
+        return shipment
+
     def get_shipment(self, shipment_id: UUID) -> Shipment:
         """Fetch a shipment with its full chronological audit and tracking timeline."""
         return self._require_shipment(shipment_id, with_events=True)
@@ -339,6 +373,18 @@ class ShipmentService:
             length_cm=payload.length_cm,
             width_cm=payload.width_cm,
             height_cm=payload.height_cm,
+            shipment_type=payload.shipment_type,
+            mode=payload.mode,
+            priority=payload.priority,
+            packages_count=payload.packages_count,
+            driver_name=payload.driver_name,
+            driver_phone=payload.driver_phone,
+            shipment_date=payload.shipment_date,
+            delivery_date=payload.delivery_date,
+            base_charge=payload.base_charge,
+            fuel_surcharge=payload.fuel_surcharge,
+            insurance_fee=payload.insurance_fee,
+            tax_amount=payload.tax_amount,
             currency="USD",
             created_by=actor.id,
         )
@@ -362,6 +408,7 @@ class ShipmentService:
                 )
             )
 
+        shipment.recompute()
         saved = self._save_shipment(shipment)
         if payload.save_recipient:
             self._save_recipient_snapshot(self.recipient_repo, payload.recipient)
@@ -373,6 +420,27 @@ class ShipmentService:
         if shipment.status != "draft":
             raise AppError(409, "INVALID_STATE_TRANSITION", "Only draft shipments can be updated")
 
+        effective_shipment_date = (
+            payload.shipment_date
+            if "shipment_date" in payload.model_fields_set
+            else shipment.shipment_date
+        )
+        effective_delivery_date = (
+            payload.delivery_date
+            if "delivery_date" in payload.model_fields_set
+            else shipment.delivery_date
+        )
+        if (
+            effective_shipment_date is not None
+            and effective_delivery_date is not None
+            and effective_delivery_date < effective_shipment_date
+        ):
+            raise AppError(
+                422,
+                "VALIDATION_ERROR",
+                "delivery_date must be on or after shipment_date",
+            )
+
         if (
             payload.origin_warehouse_id is not None
             and payload.origin_warehouse_id != shipment.origin_warehouse_id
@@ -381,17 +449,38 @@ class ShipmentService:
             shipment.origin_warehouse_id = warehouse.id
             shipment.origin_snapshot = _snapshot_warehouse(warehouse)
 
-        if "order_reference" in payload.model_fields_set:
-            shipment.order_reference = payload.order_reference
+        for nullable_field in (
+            "order_reference",
+            "driver_name",
+            "driver_phone",
+            "shipment_date",
+            "delivery_date",
+        ):
+            if nullable_field in payload.model_fields_set:
+                setattr(shipment, nullable_field, getattr(payload, nullable_field))
 
         if payload.recipient is not None:
             shipment.recipient_snapshot = payload.recipient.model_dump()
 
-        for field_name in ("weight_kg", "length_cm", "width_cm", "height_cm"):
+        for field_name in (
+            "weight_kg",
+            "length_cm",
+            "width_cm",
+            "height_cm",
+            "shipment_type",
+            "mode",
+            "priority",
+            "packages_count",
+            "base_charge",
+            "fuel_surcharge",
+            "insurance_fee",
+            "tax_amount",
+        ):
             value = getattr(payload, field_name)
             if value is not None:
                 setattr(shipment, field_name, value)
 
+        shipment.recompute()
         shipment.events.append(
             ShipmentEvent(
                 category="audit",
@@ -420,7 +509,47 @@ class ShipmentService:
             actor=actor,
             audit_description="Shipment booked",
         )
+        shipment.recompute()
         return self._save_shipment(shipment)
+
+    def update_status(
+        self,
+        shipment_id: UUID,
+        payload: StatusUpdateRequest,
+        actor: User,
+    ) -> Shipment:
+        """Transition a shipment directly to a valid next status and append a tracking event."""
+        shipment = self._require_shipment(shipment_id, with_events=True)
+        previous_status = shipment.status
+        target_status = payload.status
+        validate_transition(previous_status, target_status)
+
+        now = utcnow()
+        shipment.status = target_status
+        if target_status == "cancelled" and shipment.voided_at is None:
+            shipment.voided_at = now
+
+        description = (
+            payload.description
+            or f"Status updated from '{previous_status}' to '{target_status}'"
+        )
+        shipment.events.append(
+            ShipmentEvent(
+                category="tracking",
+                status=target_status,
+                location=payload.location,
+                description=description,
+                actor_user_id=actor.id,
+                occurred_at=now,
+            )
+        )
+        return self._save_shipment(shipment)
+
+    def delete_shipment(self, shipment_id: UUID) -> None:
+        """Delete a shipment and its cascaded events/documents or raise 404 when missing."""
+        shipment = self._require_shipment(shipment_id, with_events=False)
+        self.shipment_repo.delete(shipment)
+        remove_shipment_dir(shipment_id, Path(get_settings().upload_dir))
 
     def void_shipment(self, shipment_id: UUID, actor: User) -> Shipment:
         """Void a draft or pre-pickup booked shipment and mark it cancelled."""
@@ -466,9 +595,22 @@ class ShipmentService:
             length_cm=source.length_cm,
             width_cm=source.width_cm,
             height_cm=source.height_cm,
+            shipment_type=source.shipment_type,
+            mode=source.mode,
+            priority=source.priority,
+            packages_count=source.packages_count,
+            driver_name=source.driver_name,
+            driver_phone=source.driver_phone,
+            shipment_date=source.shipment_date,
+            delivery_date=source.delivery_date,
+            base_charge=source.base_charge,
+            fuel_surcharge=source.fuel_surcharge,
+            insurance_fee=source.insurance_fee,
+            tax_amount=source.tax_amount,
             currency=source.currency,
             created_by=actor.id,
         )
+        cloned.recompute()
         cloned.events.append(
             ShipmentEvent(
                 category="audit",

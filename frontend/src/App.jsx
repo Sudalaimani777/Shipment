@@ -1,13 +1,15 @@
 import { BrowserRouter, Navigate, Route, Routes, useParams } from "react-router-dom";
 import { AuthProvider } from "./auth/AuthContext";
-import { ProtectedRoute, RoleGuard } from "./auth/RoleGuard";
+import { RequireAuth } from "./auth/RoleGuard";
 import { AppShell } from "./components/AppShell";
 import { ToastProvider } from "./components/ToastProvider";
+import { DashboardPage } from "./pages/DashboardPage";
 import { LoginPage } from "./pages/LoginPage";
 import { SettingsPage } from "./pages/SettingsPage";
 import { ShipmentCreatePage } from "./pages/ShipmentCreatePage";
 import { ShipmentDetailPage } from "./pages/ShipmentDetailPage";
 import { ShipmentListPage } from "./pages/ShipmentListPage";
+import { TrackingPage } from "./pages/TrackingPage";
 
 function ShipmentEditRoute() {
   const { id } = useParams();
@@ -20,33 +22,34 @@ export function AppRoutes() {
       <Route path="/login" element={<LoginPage />} />
       <Route
         element={
-          <ProtectedRoute>
+          <RequireAuth>
             <AppShell />
-          </ProtectedRoute>
+          </RequireAuth>
         }
       >
-        <Route index element={<Navigate to="/shipments" replace />} />
+        <Route index element={<DashboardPage />} />
         <Route path="/shipments" element={<ShipmentListPage />} />
+        <Route path="/tracking" element={<TrackingPage />} />
         <Route
           path="/shipments/new"
           element={
-            <RoleGuard roles={["admin", "operator"]} fallback={<Navigate to="/shipments" replace />}>
+            <RequireAuth permission="shipments:write" fallback={<Navigate to="/shipments" replace />}>
               <ShipmentCreatePage key="create" />
-            </RoleGuard>
+            </RequireAuth>
           }
         />
         <Route
           path="/shipments/:id/edit"
           element={
-            <RoleGuard roles={["admin", "operator"]} fallback={<Navigate to="/shipments" replace />}>
+            <RequireAuth permission="shipments:write" fallback={<Navigate to="/shipments" replace />}>
               <ShipmentEditRoute />
-            </RoleGuard>
+            </RequireAuth>
           }
         />
         <Route path="/shipments/:id" element={<ShipmentDetailPage />} />
         <Route path="/settings" element={<SettingsPage />} />
       </Route>
-      <Route path="*" element={<Navigate to="/shipments" replace />} />
+      <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>
   );
 }

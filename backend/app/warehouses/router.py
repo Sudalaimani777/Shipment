@@ -3,7 +3,7 @@ from fastapi import APIRouter, Depends, Query, status
 from sqlalchemy.orm import Session
 from app.auth.models import User
 from app.core.database import get_db
-from app.core.deps import get_current_user, require_roles
+from app.core.deps import get_current_user, require_permissions
 from app.warehouses.models import ParcelPreset, RecipientAddress, Warehouse
 from app.warehouses.repository import (
     ParcelPresetRepository,
@@ -48,7 +48,7 @@ def list_warehouses(
 @router.post("/warehouses", response_model=WarehouseOut, status_code=status.HTTP_201_CREATED)
 def create_warehouse(
     payload: WarehouseCreate,
-    _admin: User = Depends(require_roles("admin")),
+    _admin: User = Depends(require_permissions("*")),
     service: WarehouseService = Depends(get_warehouse_service),
 ) -> Warehouse:
     """Create a new origin warehouse (admin only)."""
@@ -59,7 +59,7 @@ def create_warehouse(
 def update_warehouse(
     warehouse_id: UUID,
     payload: WarehouseUpdate,
-    _admin: User = Depends(require_roles("admin")),
+    _admin: User = Depends(require_permissions("*")),
     service: WarehouseService = Depends(get_warehouse_service),
 ) -> Warehouse:
     """Update an existing origin warehouse (admin only)."""
@@ -79,7 +79,7 @@ def list_parcel_presets(
 @router.post("/parcel-presets", response_model=ParcelPresetOut, status_code=status.HTTP_201_CREATED)
 def create_parcel_preset(
     payload: ParcelPresetCreate,
-    _admin: User = Depends(require_roles("admin")),
+    _admin: User = Depends(require_permissions("*")),
     service: WarehouseService = Depends(get_warehouse_service),
 ) -> ParcelPreset:
     """Create a new parcel preset (admin only)."""
@@ -90,7 +90,7 @@ def create_parcel_preset(
 def update_parcel_preset(
     preset_id: UUID,
     payload: ParcelPresetUpdate,
-    _admin: User = Depends(require_roles("admin")),
+    _admin: User = Depends(require_permissions("*")),
     service: WarehouseService = Depends(get_warehouse_service),
 ) -> ParcelPreset:
     """Update an existing parcel preset (admin only)."""
@@ -114,8 +114,8 @@ def list_recipient_addresses(
 )
 def create_recipient_address(
     payload: RecipientAddressCreate,
-    _user: User = Depends(require_roles("admin", "operator")),
+    _user: User = Depends(require_permissions("shipments:write")),
     service: WarehouseService = Depends(get_warehouse_service),
 ) -> RecipientAddress:
-    """Save a recipient address book entry (admin and operator)."""
+    """Save a recipient address book entry (shipments:write permission)."""
     return service.create_recipient_address(payload)

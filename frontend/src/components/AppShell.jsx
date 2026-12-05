@@ -3,9 +3,11 @@ import { useAuth } from "../auth/AuthContext";
 import { RoleGuard } from "../auth/RoleGuard";
 
 const ROLE_STYLES = {
-  admin: "bg-indigo-50 text-indigo-700 ring-indigo-200",
-  operator: "bg-sky-50 text-sky-700 ring-sky-200",
-  viewer: "bg-slate-100 text-slate-700 ring-slate-200",
+  ADMIN: "bg-indigo-50 text-indigo-700 ring-indigo-200",
+  MANAGER: "bg-violet-50 text-violet-700 ring-violet-200",
+  DISPATCHER: "bg-sky-50 text-sky-700 ring-sky-200",
+  DRIVER: "bg-amber-50 text-amber-800 ring-amber-200",
+  VIEWER: "bg-slate-100 text-slate-700 ring-slate-200",
 };
 
 function navLinkClass({ isActive }) {
@@ -31,7 +33,7 @@ export function AppShell({ children }) {
         <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-4 px-4 py-3 sm:px-6 lg:px-8">
           <div className="flex items-center gap-6">
             <Link
-              to="/shipments"
+              to="/"
               className="flex items-center gap-2.5 text-base font-semibold tracking-tight text-slate-900"
             >
               <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-indigo-600 text-xs font-bold text-white shadow-xs">
@@ -41,10 +43,16 @@ export function AppShell({ children }) {
             </Link>
 
             <nav aria-label="Main navigation" className="flex items-center gap-1.5">
+              <NavLink to="/" end className={navLinkClass}>
+                Dashboard
+              </NavLink>
               <NavLink to="/shipments" end className={navLinkClass}>
                 Shipments
               </NavLink>
-              <RoleGuard roles={["admin", "operator"]}>
+              <NavLink to="/tracking" className={navLinkClass}>
+                Tracking
+              </NavLink>
+              <RoleGuard permission="shipments:write">
                 <NavLink
                   to="/shipments/new"
                   className={({ isActive }) =>
@@ -73,7 +81,7 @@ export function AppShell({ children }) {
                 </div>
                 <span
                   className={`inline-flex items-center rounded-full px-2 py-0.5 text-[11px] font-semibold uppercase tracking-wide ring-1 ring-inset ${
-                    ROLE_STYLES[user.role] || ROLE_STYLES.viewer
+                    ROLE_STYLES[user.role] || ROLE_STYLES.VIEWER
                   }`}
                 >
                   {user.role}

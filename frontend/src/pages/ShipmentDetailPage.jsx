@@ -4,8 +4,20 @@ import { apiFetch } from "../api/client";
 import { RoleGuard } from "../auth/RoleGuard";
 import { CarrierBadge } from "../components/CarrierBadge";
 import { ConfirmDialog } from "../components/ConfirmDialog";
-import { StatusBadge } from "../components/StatusBadge";
+import { DocumentsPanel } from "../components/DocumentsPanel";
+import { STATUS_META, StatusBadge } from "../components/StatusBadge";
 import { useToast } from "../components/ToastProvider";
+
+const ALLOWED_NEXT_STATUSES = {
+  draft: ["label_created", "cancelled"],
+  label_created: ["picked_up", "cancelled"],
+  picked_up: ["in_transit"],
+  in_transit: ["out_for_delivery", "exception"],
+  out_for_delivery: ["delivered", "exception"],
+  exception: ["in_transit", "delivered"],
+  delivered: [],
+  cancelled: [],
+};
 
 const ADVANCE_TRACKING_STATUSES = new Set([
   "label_created",
@@ -42,6 +54,18 @@ function formatDateTime(isoValue) {
     day: "numeric",
     hour: "2-digit",
     minute: "2-digit",
+  });
+}
+
+function formatDateOnly(isoDate) {
+  if (!isoDate) return "—";
+  const normalized = String(isoDate).slice(0, 10);
+  const parsed = new Date(`${normalized}T00:00:00`);
+  if (Number.isNaN(parsed.getTime())) return normalized;
+  return parsed.toLocaleDateString(undefined, {
+    year: "numeric",
+    month: "short",
+    day: "numeric",
   });
 }
 
@@ -99,6 +123,9 @@ export function ShipmentDetailPage() {
   const [error, setError] = useState("");
   const [busyAction, setBusyAction] = useState(null);
   const [voidDialogOpen, setVoidDialogOpen] = useState(false);
+  const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
+  const [nextStatus, setNextStatus] = useState("");
+  const [statusLocation, setStatusLocation] = useState("");
 
   const loadShipment = useCallback(async () => {
     setLoading(true);
@@ -116,6 +143,15 @@ export function ShipmentDetailPage() {
   useEffect(() => {
     loadShipment();
   }, [loadShipment]);
+
+  const allowedNextStatuses = useMemo(
+    () => (shipment?.status ? ALLOWED_NEXT_STATUSES[shipment.status] || [] : []),
+    [shipment?.status]
+  );
+
+  useEffect(() => {
+    setNextStatus(allowedNextStatuses[0] || "");
+  }, [allowedNextStatuses]);
 
   const sortedEvents = useMemo(() => {
     const events = Array.isArray(shipment?.events) ? shipment.events : [];
@@ -204,6 +240,50 @@ export function ShipmentDetailPage() {
     }
   };
 
+  const handleUpdateStatus = async (event) => {
+    event.preventDefault();
+    if (!shipment || !nextStatus) return;
+    setBusyAction("status");
+    try {
+      const payload = { status: nextStatus };
+      const trimmedLocation = statusLocation.trim();
+      if (trimmedLocation) {
+        payload.location = trimmedLocation;
+      }
+      const updated = await apiFetch(`/shipments/${shipment.id}/status`, {
+        method: "PATCH",
+        body: JSON.stringify(payload),
+      });
+      setShipment(updated);
+      setStatusLocation("");
+      showToast(
+        `Status updated to ${STATUS_META[nextStatus]?.label || nextStatus}`,
+        "success"
+      );
+    } catch (err) {
+      showToast(err?.message || "Failed to update shipment status", "error");
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const handleConfirmDelete = async () => {
+    if (!shipment) return;
+    setBusyAction("delete");
+    try {
+      await apiFetch(`/shipments/${shipment.id}`, {
+        method: "DELETE",
+      });
+      setDeleteDialogOpen(false);
+      showToast(`Shipment ${shipment.shipment_number} deleted`, "success");
+      navigate("/shipments");
+    } catch (err) {
+      showToast(err?.message || "Failed to delete shipment", "error");
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
   if (loading) {
     return (
       <div
@@ -270,6 +350,21 @@ export function ShipmentDetailPage() {
               </h1>
               <StatusBadge status={shipment.status} />
               {shipment.carrier_code && <CarrierBadge carrierCode={shipment.carrier_code} />}
+              {shipment.shipment_type && (
+                <span className="inline-flex items-center rounded-md bg-slate-100 px-2 py-0.5 text-xs font-semibold text-slate-700">
+                  {shipment.shipment_type}
+                </span>
+              )}
+              {shipment.mode && (
+                <span className="inline-flex items-center rounded-md bg-slate-100 px-2 py-0.5 text-xs font-semibold text-slate-700">
+                  {shipment.mode}
+                </span>
+              )}
+              {shipment.priority && (
+                <span className="inline-flex items-center rounded-md bg-amber-50 px-2 py-0.5 text-xs font-semibold text-amber-800 ring-1 ring-inset ring-amber-200">
+                  {shipment.priority}
+                </span>
+              )}
             </div>
 
             <div className="flex flex-wrap items-center gap-x-5 gap-y-1 text-sm text-slate-600">
@@ -308,7 +403,7 @@ export function ShipmentDetailPage() {
               </button>
             )}
 
-            <RoleGuard roles={["admin", "operator"]}>
+            <RoleGuard permission="shipments:write">
               {canEditDraft && (
                 <Link
                   to={`/shipments/${shipment.id}/edit`}
@@ -326,7 +421,9 @@ export function ShipmentDetailPage() {
               >
                 {busyAction === "clone" ? "Cloning..." : "Clone"}
               </button>
+            </RoleGuard>
 
+            <RoleGuard anyPermission={["shipments:status", "shipments:write"]}>
               {canAdvanceTracking && (
                 <button
                   type="button"
@@ -348,7 +445,9 @@ export function ShipmentDetailPage() {
                   {busyAction === "exception" ? "Simulating..." : "Simulate Exception"}
                 </button>
               )}
+            </RoleGuard>
 
+            <RoleGuard permission="shipments:write">
               {canVoid && (
                 <button
                   type="button"
@@ -360,8 +459,78 @@ export function ShipmentDetailPage() {
                 </button>
               )}
             </RoleGuard>
+
+            <RoleGuard permission="shipments:delete">
+              <button
+                type="button"
+                onClick={() => setDeleteDialogOpen(true)}
+                disabled={busyAction !== null}
+                className="rounded-lg border border-rose-300 bg-rose-600 px-3.5 py-2 text-xs font-semibold text-white shadow-2xs hover:bg-rose-700 disabled:opacity-50"
+              >
+                Delete Shipment
+              </button>
+            </RoleGuard>
           </div>
         </div>
+
+        <RoleGuard anyPermission={["shipments:status", "shipments:write"]}>
+          {allowedNextStatuses.length > 0 && (
+            <form
+              onSubmit={handleUpdateStatus}
+              className="mt-4 flex flex-wrap items-end gap-3 border-t border-slate-100 pt-4"
+            >
+              <div>
+                <label
+                  htmlFor="next-status-select"
+                  className="block text-xs font-medium text-slate-700"
+                >
+                  Next Status
+                </label>
+                <select
+                  id="next-status-select"
+                  aria-label="Next Status"
+                  value={nextStatus}
+                  onChange={(e) => setNextStatus(e.target.value)}
+                  disabled={busyAction !== null}
+                  className="mt-1 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-900 shadow-2xs focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/20"
+                >
+                  {allowedNextStatuses.map((st) => (
+                    <option key={st} value={st}>
+                      {STATUS_META[st]?.label || st}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label
+                  htmlFor="status-location-input"
+                  className="block text-xs font-medium text-slate-700"
+                >
+                  Location (Optional)
+                </label>
+                <input
+                  id="status-location-input"
+                  type="text"
+                  maxLength={120}
+                  value={statusLocation}
+                  onChange={(e) => setStatusLocation(e.target.value)}
+                  disabled={busyAction !== null}
+                  placeholder="e.g. Dallas Hub, TX"
+                  className="mt-1 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs text-slate-900 shadow-2xs focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/20"
+                />
+              </div>
+
+              <button
+                type="submit"
+                disabled={busyAction !== null || !nextStatus}
+                className="rounded-lg border border-indigo-200 bg-indigo-50 px-3.5 py-1.5 text-xs font-semibold text-indigo-700 hover:bg-indigo-100 disabled:opacity-50"
+              >
+                {busyAction === "status" ? "Updating..." : "Update Status"}
+              </button>
+            </form>
+          )}
+        </RoleGuard>
       </div>
 
       {/* Summary Grid: Origin, Recipient, Parcel & Rate */}
@@ -382,19 +551,64 @@ export function ShipmentDetailPage() {
           <h2 className="text-sm font-semibold text-slate-900">Parcel &amp; Rate Summary</h2>
           <dl className="mt-3 space-y-2 text-sm">
             <div className="flex items-center justify-between gap-2">
+              <dt className="text-slate-500">Classification</dt>
+              <dd className="font-medium text-slate-900">
+                {[shipment.shipment_type, shipment.mode, shipment.priority]
+                  .filter(Boolean)
+                  .join(" · ") || "—"}
+              </dd>
+            </div>
+            <div className="flex items-center justify-between gap-2">
+              <dt className="text-slate-500">Packages</dt>
+              <dd className="font-medium text-slate-900 tabular-nums">
+                {shipment.packages_count ?? 1}
+              </dd>
+            </div>
+            <div className="flex items-center justify-between gap-2">
               <dt className="text-slate-500">Dimensions</dt>
               <dd className="font-medium text-slate-900 tabular-nums">
                 {shipment.length_cm} × {shipment.width_cm} × {shipment.height_cm} cm
               </dd>
             </div>
             <div className="flex items-center justify-between gap-2">
-              <dt className="text-slate-500">Weight</dt>
-              <dd className="font-medium text-slate-900 tabular-nums">{shipment.weight_kg} kg</dd>
+              <dt className="text-slate-500">Weight / Volumetric</dt>
+              <dd className="font-medium text-slate-900 tabular-nums">
+                {shipment.weight_kg} kg
+                {shipment.volumetric_weight_kg != null
+                  ? ` / ${Number(shipment.volumetric_weight_kg).toFixed(2)} kg`
+                  : ""}
+              </dd>
             </div>
             <div className="flex items-center justify-between gap-2">
-              <dt className="text-slate-500">Rate</dt>
+              <dt className="text-slate-500">Driver</dt>
+              <dd className="text-slate-700">
+                {shipment.driver_name
+                  ? `${shipment.driver_name}${shipment.driver_phone ? ` (${shipment.driver_phone})` : ""}`
+                  : "—"}
+              </dd>
+            </div>
+            <div className="flex items-center justify-between gap-2">
+              <dt className="text-slate-500">Ship / Delivery Date</dt>
+              <dd className="text-xs text-slate-700">
+                {formatDateOnly(shipment.shipment_date)} → {formatDateOnly(shipment.delivery_date)}
+              </dd>
+            </div>
+            <div className="flex items-center justify-between gap-2">
+              <dt className="text-slate-500">Carrier Rate</dt>
               <dd className="font-semibold text-slate-900 tabular-nums">
                 {formatRate(shipment.rate_amount, shipment.currency)}
+              </dd>
+            </div>
+            <div className="flex items-center justify-between gap-2">
+              <dt className="text-slate-500">Subtotal Charges</dt>
+              <dd className="font-medium text-slate-900 tabular-nums">
+                {formatRate(shipment.subtotal_charges, shipment.currency)}
+              </dd>
+            </div>
+            <div className="flex items-center justify-between gap-2">
+              <dt className="text-slate-500">Total Charges</dt>
+              <dd className="font-semibold text-slate-900 tabular-nums">
+                {formatRate(shipment.total_charges, shipment.currency)}
               </dd>
             </div>
             <div className="flex items-center justify-between gap-2">
@@ -477,6 +691,9 @@ export function ShipmentDetailPage() {
         )}
       </section>
 
+      {/* Supporting Documents */}
+      <DocumentsPanel shipmentId={shipment.id} />
+
       <ConfirmDialog
         open={voidDialogOpen}
         title="Void Shipment"
@@ -488,6 +705,20 @@ export function ShipmentDetailPage() {
         onConfirm={handleConfirmVoid}
         onCancel={() => {
           if (busyAction !== "void") setVoidDialogOpen(false);
+        }}
+      />
+
+      <ConfirmDialog
+        open={deleteDialogOpen}
+        title="Delete Shipment"
+        message={`Are you sure you want to permanently delete ${shipment.shipment_number}? This action cannot be undone.`}
+        confirmLabel="Confirm Delete"
+        cancelLabel="Cancel"
+        danger
+        loading={busyAction === "delete"}
+        onConfirm={handleConfirmDelete}
+        onCancel={() => {
+          if (busyAction !== "delete") setDeleteDialogOpen(false);
         }}
       />
     </div>

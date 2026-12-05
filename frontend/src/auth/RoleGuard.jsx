@@ -1,8 +1,25 @@
 import { Navigate, Outlet, useLocation } from "react-router-dom";
 import { useAuth } from "./AuthContext";
 
-export function ProtectedRoute({ children }) {
-  const { isAuthenticated, loading } = useAuth();
+function hasAccess({ user, hasPermission, hasAnyPermission, roles, permission, anyPermission }) {
+  if (!user) return false;
+  if (roles !== undefined && roles !== null && (!Array.isArray(roles) || !roles.includes(user.role))) {
+    return false;
+  }
+  if (permission !== undefined && permission !== null) {
+    const allowed = Array.isArray(permission)
+      ? permission.length > 0 && permission.every((perm) => hasPermission(perm))
+      : hasPermission(permission);
+    if (!allowed) return false;
+  }
+  if (anyPermission !== undefined && anyPermission !== null && !hasAnyPermission(anyPermission)) {
+    return false;
+  }
+  return true;
+}
+
+export function RequireAuth({ permission, anyPermission, roles, children, fallback = null }) {
+  const { user, isAuthenticated, loading, hasPermission, hasAnyPermission } = useAuth();
   const location = useLocation();
 
   if (loading) {
@@ -24,13 +41,23 @@ export function ProtectedRoute({ children }) {
     return <Navigate to="/login" state={{ from: location }} replace />;
   }
 
+  if (!hasAccess({ user, hasPermission, hasAnyPermission, roles, permission, anyPermission })) {
+    return fallback;
+  }
+
   return children ?? <Outlet />;
 }
 
-export function RoleGuard({ roles, children, fallback = null }) {
-  const { user } = useAuth();
+export function ProtectedRoute({ children }) {
+  return <RequireAuth>{children}</RequireAuth>;
+}
 
-  if (!user) return fallback;
-  if (roles && !roles.includes(user.role)) return fallback;
-  return children;
+export function RoleGuard({ permission, anyPermission, roles, children, fallback = null }) {
+  const { user, hasPermission, hasAnyPermission } = useAuth();
+
+  if (!hasAccess({ user, hasPermission, hasAnyPermission, roles, permission, anyPermission })) {
+    return fallback;
+  }
+
+  return children ?? <Outlet />;
 }

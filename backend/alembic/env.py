@@ -7,6 +7,7 @@ import app.auth.models  # noqa: F401
 import app.warehouses.models  # noqa: F401
 import app.carriers.models  # noqa: F401
 import app.shipments.models  # noqa: F401
+import app.documents.models  # noqa: F401
 
 config = context.config
 

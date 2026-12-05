@@ -118,15 +118,70 @@ def test_viewer_can_read_reference_data_and_is_forbidden_from_mutations(client, 
     ).status_code == 403
 
 
-def test_operator_can_create_and_search_recipients_but_cannot_mutate_admin_resources(
+def test_driver_can_read_reference_data_and_is_forbidden_from_all_mutations(client, db_session, seed_users):
+    driver_headers = auth_headers(client, "driver@shipmentportal.local", "Driver@123")
+    wh = db_session.query(Warehouse).filter_by(code="WH-MAIN").one()
+    preset = db_session.query(ParcelPreset).first()
+
+    for path in (
+        "/api/v1/warehouses",
+        "/api/v1/parcel-presets",
+        "/api/v1/recipient-addresses",
+        "/api/v1/carriers",
+    ):
+        res = client.get(path, headers=driver_headers)
+        assert res.status_code == 200
+        assert isinstance(res.json(), list)
+
+    for method, path, body in (
+        ("POST", "/api/v1/recipient-addresses", _recipient_payload()),
+        ("POST", "/api/v1/warehouses", _warehouse_payload()),
+        ("PATCH", f"/api/v1/warehouses/{wh.id}", {"name": "Blocked"}),
+        ("POST", "/api/v1/parcel-presets", _preset_payload()),
+        ("PATCH", f"/api/v1/parcel-presets/{preset.id}", {"is_active": False}),
+        ("PATCH", "/api/v1/carriers/fedex", {"is_enabled": False}),
+    ):
+        res = client.request(method, path, headers=driver_headers, json=body)
+        assert res.status_code == 403
+        assert res.json()["error"]["code"] == "FORBIDDEN"
+
+
+def test_manager_can_create_recipient_but_is_forbidden_from_admin_settings_mutations(
     client, db_session, seed_users
 ):
-    operator_headers = auth_headers(client, "operator@shipmentportal.local", "Operator@123")
+    manager_headers = auth_headers(client, "manager@shipmentportal.local", "Manager@123")
+    wh = db_session.query(Warehouse).filter_by(code="WH-MAIN").one()
+    preset = db_session.query(ParcelPreset).first()
+
+    create_res = client.post(
+        "/api/v1/recipient-addresses",
+        headers=manager_headers,
+        json=_recipient_payload(label="Manager Recipient"),
+    )
+    assert create_res.status_code == 201
+    assert create_res.json()["label"] == "Manager Recipient"
+
+    for method, path, body in (
+        ("POST", "/api/v1/warehouses", _warehouse_payload()),
+        ("PATCH", f"/api/v1/warehouses/{wh.id}", {"name": "Blocked"}),
+        ("POST", "/api/v1/parcel-presets", _preset_payload()),
+        ("PATCH", f"/api/v1/parcel-presets/{preset.id}", {"is_active": False}),
+        ("PATCH", "/api/v1/carriers/fedex", {"is_enabled": False}),
+    ):
+        res = client.request(method, path, headers=manager_headers, json=body)
+        assert res.status_code == 403
+        assert res.json()["error"]["code"] == "FORBIDDEN"
+
+
+def test_dispatcher_can_create_and_search_recipients_but_cannot_mutate_admin_resources(
+    client, db_session, seed_users
+):
+    dispatcher_headers = auth_headers(client, "dispatcher@shipmentportal.local", "Dispatcher@123")
     wh = db_session.query(Warehouse).filter_by(code="WH-MAIN").one()
 
     create_one = client.post(
         "/api/v1/recipient-addresses",
-        headers=operator_headers,
+        headers=dispatcher_headers,
         json=_recipient_payload(
             label="West Warehouse",
             contact_name="Maria Garcia",
@@ -142,7 +197,7 @@ def test_operator_can_create_and_search_recipients_but_cannot_mutate_admin_resou
 
     create_two = client.post(
         "/api/v1/recipient-addresses",
-        headers=operator_headers,
+        headers=dispatcher_headers,
         json=_recipient_payload(
             label="Midtown Office",
             contact_name="Liam Chen",
@@ -155,44 +210,44 @@ def test_operator_can_create_and_search_recipients_but_cannot_mutate_admin_resou
     assert create_two.json()["country"] == "CA"
 
     # Case-insensitive search across label, contact_name, city, postal_code
-    by_label = client.get("/api/v1/recipient-addresses?q=midtown", headers=operator_headers)
+    by_label = client.get("/api/v1/recipient-addresses?q=midtown", headers=dispatcher_headers)
     assert by_label.status_code == 200
     assert [r["contact_name"] for r in by_label.json()] == ["Liam Chen"]
 
-    by_contact = client.get("/api/v1/recipient-addresses?q=MARIA", headers=operator_headers)
+    by_contact = client.get("/api/v1/recipient-addresses?q=MARIA", headers=dispatcher_headers)
     assert by_contact.status_code == 200
     assert [r["city"] for r in by_contact.json()] == ["Seattle"]
 
-    by_city = client.get("/api/v1/recipient-addresses?q=chica", headers=operator_headers)
+    by_city = client.get("/api/v1/recipient-addresses?q=chica", headers=dispatcher_headers)
     assert by_city.status_code == 200
     assert len(by_city.json()) == 1
 
-    by_postal = client.get("/api/v1/recipient-addresses?q=98101", headers=operator_headers)
+    by_postal = client.get("/api/v1/recipient-addresses?q=98101", headers=dispatcher_headers)
     assert by_postal.status_code == 200
     assert [r["label"] for r in by_postal.json()] == ["West Warehouse"]
 
-    # Operator forbidden on admin-only resources
+    # Dispatcher forbidden on admin-only resources
     assert client.post(
         "/api/v1/warehouses",
-        headers=operator_headers,
+        headers=dispatcher_headers,
         json=_warehouse_payload(),
     ).status_code == 403
 
     assert client.patch(
         f"/api/v1/warehouses/{wh.id}",
-        headers=operator_headers,
+        headers=dispatcher_headers,
         json={"name": "Blocked"},
     ).status_code == 403
 
     assert client.post(
         "/api/v1/parcel-presets",
-        headers=operator_headers,
+        headers=dispatcher_headers,
         json=_preset_payload(),
     ).status_code == 403
 
     assert client.patch(
         "/api/v1/carriers/fedex",
-        headers=operator_headers,
+        headers=dispatcher_headers,
         json={"is_enabled": False},
     ).status_code == 403
 

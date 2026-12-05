@@ -4,7 +4,7 @@ from typing import Literal
 from uuid import UUID
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-UserRole = Literal["admin", "operator", "viewer"]
+UserRole = Literal["ADMIN", "MANAGER", "DISPATCHER", "DRIVER", "VIEWER"]
 
 _EMAIL_PATTERN = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 
@@ -35,6 +35,18 @@ class LoginRequest(BaseModel):
         return _normalize_email(value)
 
 
+class RoleOut(BaseModel):
+    """Public RBAC role and permission set representation."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    code: str
+    name: str
+    permissions: list[str]
+    created_at: datetime
+
+
 class UserOut(BaseModel):
     """Public user representation returned by auth and admin endpoints."""
 
@@ -43,7 +55,8 @@ class UserOut(BaseModel):
     id: UUID
     email: str
     full_name: str
-    role: UserRole
+    role: str
+    permissions: list[str]
     is_active: bool
     created_at: datetime
 
@@ -62,7 +75,7 @@ class UserCreate(BaseModel):
     email: str
     full_name: str = Field(min_length=1, max_length=120)
     password: str = Field(min_length=6, max_length=128)
-    role: UserRole = "operator"
+    role: UserRole = "VIEWER"
 
     @field_validator("email")
     @classmethod

@@ -3,6 +3,7 @@ import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { apiFetch } from "../api/client";
 import { RoleGuard } from "../auth/RoleGuard";
 import { CarrierBadge } from "../components/CarrierBadge";
+import { ConfirmDialog } from "../components/ConfirmDialog";
 import { Pagination } from "../components/Pagination";
 import { StatusBadge } from "../components/StatusBadge";
 import { useToast } from "../components/ToastProvider";
@@ -114,6 +115,7 @@ export function ShipmentListPage() {
   const [carriers, setCarriers] = useState([]);
   const [exporting, setExporting] = useState(false);
   const [busyActionId, setBusyActionId] = useState(null);
+  const [deleteTarget, setDeleteTarget] = useState(null);
   const requestIdRef = useRef(0);
 
   // Sync local search input when URL `q` changes externally (e.g., Clear Filters or navigation)
@@ -291,6 +293,24 @@ export function ShipmentListPage() {
     }
   };
 
+  const handleConfirmDelete = async () => {
+    if (!deleteTarget) return;
+    const target = deleteTarget;
+    setBusyActionId(`delete:${target.id}`);
+    try {
+      await apiFetch(`/shipments/${target.id}`, {
+        method: "DELETE",
+      });
+      setDeleteTarget(null);
+      showToast(`Shipment ${target.shipment_number} deleted`, "success");
+      await loadShipments();
+    } catch (err) {
+      showToast(err?.message || "Failed to delete shipment", "error");
+    } finally {
+      setBusyActionId(null);
+    }
+  };
+
   return (
     <div className="space-y-6">
       {/* Header Bar */}
@@ -312,7 +332,7 @@ export function ShipmentListPage() {
             {exporting ? "Exporting..." : "Export CSV"}
           </button>
 
-          <RoleGuard roles={["admin", "operator"]}>
+          <RoleGuard permission="shipments:write">
             <Link
               to="/shipments/new"
               className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white shadow-2xs hover:bg-indigo-700"
@@ -666,7 +686,7 @@ export function ShipmentListPage() {
                             </button>
                           )}
 
-                          <RoleGuard roles={["admin", "operator"]}>
+                          <RoleGuard permission="shipments:write">
                             <button
                               type="button"
                               onClick={() => handleClone(shipment)}
@@ -674,6 +694,17 @@ export function ShipmentListPage() {
                               className="rounded-md border border-slate-200 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
                             >
                               {isCloning ? "Cloning..." : "Clone"}
+                            </button>
+                          </RoleGuard>
+
+                          <RoleGuard permission="shipments:delete">
+                            <button
+                              type="button"
+                              onClick={() => setDeleteTarget(shipment)}
+                              disabled={busyActionId !== null}
+                              className="rounded-md border border-rose-200 bg-rose-50 px-2.5 py-1 text-xs font-medium text-rose-700 hover:bg-rose-100 disabled:opacity-50"
+                            >
+                              Delete
                             </button>
                           </RoleGuard>
                         </div>
@@ -695,6 +726,26 @@ export function ShipmentListPage() {
           />
         )}
       </div>
+
+      <ConfirmDialog
+        open={Boolean(deleteTarget)}
+        title="Delete Shipment"
+        message={
+          deleteTarget
+            ? `Are you sure you want to permanently delete ${deleteTarget.shipment_number}? This action cannot be undone.`
+            : ""
+        }
+        confirmLabel="Confirm Delete"
+        cancelLabel="Cancel"
+        danger
+        loading={Boolean(deleteTarget && busyActionId === `delete:${deleteTarget.id}`)}
+        onConfirm={handleConfirmDelete}
+        onCancel={() => {
+          if (!busyActionId?.startsWith("delete:")) {
+            setDeleteTarget(null);
+          }
+        }}
+      />
     </div>
   );
 }

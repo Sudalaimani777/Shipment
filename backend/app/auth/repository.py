@@ -1,7 +1,24 @@
 from uuid import UUID
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
-from app.auth.models import User
+from app.auth.models import Role, User
+
+
+class RoleRepository:
+    """Data access repository for RBAC role records."""
+
+    def __init__(self, db: Session) -> None:
+        self.db = db
+
+    def list_roles(self) -> list[Role]:
+        """Return all roles ordered deterministically by creation time and code."""
+        stmt = select(Role).order_by(Role.created_at.asc(), Role.code.asc())
+        return list(self.db.scalars(stmt).all())
+
+    def get_role_by_code(self, code: str) -> Role | None:
+        """Fetch a role by its unique uppercase code."""
+        stmt = select(Role).where(Role.code == code)
+        return self.db.scalar(stmt)
 
 
 class UserRepository:
@@ -45,8 +62,9 @@ class UserRepository:
         return self.save(user)
 
     def save(self, user: User) -> User:
-        """Commit changes to a user record and refresh its database state."""
+        """Commit changes to a user record and refresh its database state and role relationship."""
         self.db.add(user)
         self.db.commit()
+        self.db.expire(user)
         self.db.refresh(user)
         return user

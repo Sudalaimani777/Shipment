@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useId, useState } from "react";
 import { apiFetch } from "../api/client";
 import { useAuth } from "../auth/AuthContext";
 import { CarrierBadge } from "../components/CarrierBadge";
@@ -31,11 +31,13 @@ const EMPTY_PRESET_FORM = {
   is_active: true,
 };
 
+const CANONICAL_ROLE_CODES = ["ADMIN", "MANAGER", "DISPATCHER", "DRIVER", "VIEWER"];
+
 const EMPTY_USER_FORM = {
   full_name: "",
   email: "",
   password: "",
-  role: "operator",
+  role: "VIEWER",
 };
 
 function ActivePill({ active, trueLabel = "Active", falseLabel = "Inactive" }) {
@@ -833,11 +835,23 @@ function CarriersTab({ carriers, isAdmin, onRefresh }) {
   );
 }
 
-function UsersTab({ users, currentUserId, onRefresh }) {
+function UsersTab({
+  users,
+  roles,
+  currentUserId,
+  isAdmin,
+  canReadUsers,
+  canReadRoles,
+  onRefresh,
+}) {
   const { showToast } = useToast();
+  const rolesHeadingId = useId();
+  const usersHeadingId = useId();
   const [formOpen, setFormOpen] = useState(false);
   const [form, setForm] = useState(EMPTY_USER_FORM);
   const [saving, setSaving] = useState(false);
+
+  const roleOptions = roles.length > 0 ? roles.map((item) => item.code) : CANONICAL_ROLE_CODES;
 
   const handleCreateUser = async (event) => {
     event.preventDefault();
@@ -872,24 +886,28 @@ function UsersTab({ users, currentUserId, onRefresh }) {
   };
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h2 className="text-base font-semibold text-slate-900">Users &amp; Roles</h2>
           <p className="text-sm text-slate-600">
-            Manage portal accounts and role-based permissions.
+            {isAdmin
+              ? "Manage portal accounts and role-based permissions."
+              : "View portal accounts and role-based permissions."}
           </p>
         </div>
-        <button
-          type="button"
-          onClick={() => setFormOpen((open) => !open)}
-          className="rounded-lg bg-indigo-600 px-3.5 py-2 text-sm font-medium text-white shadow-xs hover:bg-indigo-700"
-        >
-          + Add User
-        </button>
+        {isAdmin && (
+          <button
+            type="button"
+            onClick={() => setFormOpen((open) => !open)}
+            className="rounded-lg bg-indigo-600 px-3.5 py-2 text-sm font-medium text-white shadow-xs hover:bg-indigo-700"
+          >
+            + Add User
+          </button>
+        )}
       </div>
 
-      {formOpen && (
+      {isAdmin && formOpen && (
         <form
           onSubmit={handleCreateUser}
           className="rounded-xl border border-slate-200 bg-slate-50 p-5 space-y-4"
@@ -915,7 +933,7 @@ function UsersTab({ users, currentUserId, onRefresh }) {
                 value={form.full_name}
                 onChange={(e) => setForm({ ...form, full_name: e.target.value })}
                 className={INPUT_CLASS}
-                placeholder="Jane Operator"
+                placeholder="Jane Dispatcher"
               />
             </div>
             <div>
@@ -957,9 +975,11 @@ function UsersTab({ users, currentUserId, onRefresh }) {
                 onChange={(e) => setForm({ ...form, role: e.target.value })}
                 className={INPUT_CLASS}
               >
-                <option value="admin">admin</option>
-                <option value="operator">operator</option>
-                <option value="viewer">viewer</option>
+                {roleOptions.map((roleCode) => (
+                  <option key={roleCode} value={roleCode}>
+                    {roleCode}
+                  </option>
+                ))}
               </select>
             </div>
           </div>
@@ -982,115 +1002,208 @@ function UsersTab({ users, currentUserId, onRefresh }) {
         </form>
       )}
 
-      <div className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-2xs">
-        <table className="min-w-full divide-y divide-slate-200 text-sm">
-          <thead className="bg-slate-50 text-left text-xs font-semibold uppercase tracking-wide text-slate-500">
-            <tr>
-              <th className="px-4 py-3">User</th>
-              <th className="px-4 py-3">Email</th>
-              <th className="px-4 py-3">Role</th>
-              <th className="px-4 py-3">Status</th>
-              <th className="px-4 py-3 text-right">Actions</th>
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-slate-100">
-            {users.map((account) => {
-              const isSelf = account.id === currentUserId;
-              return (
-                <tr key={account.id} className="hover:bg-slate-50/70">
-                  <td className="px-4 py-3 font-medium text-slate-900">
-                    {account.full_name}
-                    {isSelf && (
-                      <span className="ml-2 text-xs font-normal text-slate-400">(You)</span>
-                    )}
-                  </td>
-                  <td className="px-4 py-3 text-slate-600">{account.email}</td>
-                  <td className="px-4 py-3">
-                    <select
-                      aria-label={`Role for ${account.email}`}
-                      value={account.role}
-                      disabled={isSelf}
-                      onChange={(e) =>
-                        handleUpdateUser(account.id, { role: e.target.value }, "User role updated")
-                      }
-                      className="rounded-md border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-800 disabled:bg-slate-100 disabled:text-slate-500"
-                    >
-                      <option value="admin">admin</option>
-                      <option value="operator">operator</option>
-                      <option value="viewer">viewer</option>
-                    </select>
-                  </td>
-                  <td className="px-4 py-3">
-                    <ActivePill active={account.is_active} />
-                  </td>
-                  <td className="px-4 py-3 text-right">
-                    <button
-                      type="button"
-                      disabled={isSelf}
-                      onClick={() =>
-                        handleUpdateUser(
-                          account.id,
-                          { is_active: !account.is_active },
-                          account.is_active ? "User deactivated" : "User activated"
-                        )
-                      }
-                      className="rounded-md border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50"
-                    >
-                      {account.is_active ? "Deactivate" : "Activate"}
-                    </button>
-                  </td>
-                </tr>
-              );
-            })}
-            {users.length === 0 && (
-              <tr>
-                <td colSpan={5} className="px-4 py-8 text-center text-slate-500">
-                  No users found.
-                </td>
-              </tr>
-            )}
-          </tbody>
-        </table>
-      </div>
+      {canReadRoles && (
+        <div className="space-y-2">
+          <div>
+            <h3 id={rolesHeadingId} className="text-sm font-semibold text-slate-900">
+              Roles &amp; Permissions
+            </h3>
+            <p className="text-xs text-slate-500">
+              Canonical RBAC roles and granted permission scopes.
+            </p>
+          </div>
+          <div className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-2xs">
+            <div className="overflow-x-auto" tabIndex={0} role="region" aria-labelledby={rolesHeadingId}>
+              <table aria-label="Roles & Permissions" className="min-w-full divide-y divide-slate-200 text-sm">
+                <thead className="bg-slate-50 text-left text-xs font-semibold uppercase tracking-wide text-slate-500">
+                  <tr>
+                    <th scope="col" className="px-4 py-3">Role</th>
+                    <th scope="col" className="px-4 py-3">Name</th>
+                    <th scope="col" className="px-4 py-3">Permissions</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {roles.map((roleItem) => (
+                    <tr key={roleItem.id || roleItem.code} className="hover:bg-slate-50/70">
+                      <td className="whitespace-nowrap px-4 py-3">
+                        <span className="inline-flex items-center rounded-md bg-indigo-50 px-2 py-0.5 text-xs font-semibold text-indigo-700 ring-1 ring-inset ring-indigo-200">
+                          {roleItem.code}
+                        </span>
+                      </td>
+                      <td className="whitespace-nowrap px-4 py-3 font-medium text-slate-900">
+                        {roleItem.name}
+                      </td>
+                      <td className="px-4 py-3">
+                        <div className="flex flex-wrap gap-1.5">
+                          {(roleItem.permissions || []).map((perm) => (
+                            <span
+                              key={perm}
+                              className="inline-flex items-center rounded-md bg-slate-100 px-2 py-0.5 font-mono text-xs text-slate-700 ring-1 ring-inset ring-slate-200"
+                            >
+                              {perm}
+                            </span>
+                          ))}
+                        </div>
+                      </td>
+                    </tr>
+                  ))}
+                  {roles.length === 0 && (
+                    <tr>
+                      <td colSpan={3} className="px-4 py-6 text-center text-slate-500">
+                        No roles configured.
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {canReadUsers && (
+        <div className="space-y-2">
+          <div>
+            <h3 id={usersHeadingId} className="text-sm font-semibold text-slate-900">
+              Portal Users
+            </h3>
+            <p className="text-xs text-slate-500">
+              Assigned user accounts and active status.
+            </p>
+          </div>
+          <div className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-2xs">
+            <div className="overflow-x-auto" tabIndex={0} role="region" aria-labelledby={usersHeadingId}>
+              <table aria-label="Users" className="min-w-full divide-y divide-slate-200 text-sm">
+                <thead className="bg-slate-50 text-left text-xs font-semibold uppercase tracking-wide text-slate-500">
+                  <tr>
+                    <th scope="col" className="px-4 py-3">User</th>
+                    <th scope="col" className="px-4 py-3">Email</th>
+                    <th scope="col" className="px-4 py-3">Role</th>
+                    <th scope="col" className="px-4 py-3">Status</th>
+                    {isAdmin && <th scope="col" className="px-4 py-3 text-right">Actions</th>}
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {users.map((account) => {
+                    const isSelf = account.id === currentUserId;
+                    return (
+                      <tr key={account.id} className="hover:bg-slate-50/70">
+                        <td className="px-4 py-3 font-medium text-slate-900">
+                          {account.full_name}
+                          {isSelf && (
+                            <span className="ml-2 text-xs font-normal text-slate-400">(You)</span>
+                          )}
+                        </td>
+                        <td className="px-4 py-3 text-slate-600">{account.email}</td>
+                        <td className="px-4 py-3">
+                          {isAdmin ? (
+                            <select
+                              aria-label={`Role for ${account.email}`}
+                              value={account.role}
+                              disabled={isSelf}
+                              onChange={(e) =>
+                                handleUpdateUser(
+                                  account.id,
+                                  { role: e.target.value },
+                                  "User role updated"
+                                )
+                              }
+                              className="rounded-md border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-800 disabled:bg-slate-100 disabled:text-slate-500"
+                            >
+                              {roleOptions.map((roleCode) => (
+                                <option key={roleCode} value={roleCode}>
+                                  {roleCode}
+                                </option>
+                              ))}
+                            </select>
+                          ) : (
+                            <span className="inline-flex items-center rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-semibold text-slate-700 ring-1 ring-inset ring-slate-200">
+                              {account.role}
+                            </span>
+                          )}
+                        </td>
+                        <td className="px-4 py-3">
+                          <ActivePill active={account.is_active} />
+                        </td>
+                        {isAdmin && (
+                          <td className="px-4 py-3 text-right">
+                            <button
+                              type="button"
+                              disabled={isSelf}
+                              onClick={() =>
+                                handleUpdateUser(
+                                  account.id,
+                                  { is_active: !account.is_active },
+                                  account.is_active ? "User deactivated" : "User activated"
+                                )
+                              }
+                              className="rounded-md border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50"
+                            >
+                              {account.is_active ? "Deactivate" : "Activate"}
+                            </button>
+                          </td>
+                        )}
+                      </tr>
+                    );
+                  })}
+                  {users.length === 0 && (
+                    <tr>
+                      <td colSpan={isAdmin ? 5 : 4} className="px-4 py-8 text-center text-slate-500">
+                        No users found.
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
 
 export function SettingsPage() {
-  const { user } = useAuth();
-  const isAdmin = user?.role === "admin";
+  const { user, hasPermission, hasAnyPermission } = useAuth();
+  const isAdmin = hasPermission("*");
+  const canReadUsers = hasPermission("users:read");
+  const canReadRoles = hasPermission("roles:read");
+  const canViewUsersAndRoles = hasAnyPermission(["users:read", "roles:read"]);
+
   const [activeTab, setActiveTab] = useState("warehouses");
   const [warehouses, setWarehouses] = useState([]);
   const [presets, setPresets] = useState([]);
   const [carriers, setCarriers] = useState([]);
   const [users, setUsers] = useState([]);
+  const [roles, setRoles] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
 
   const loadSettings = useCallback(async () => {
     setError("");
     try {
-      const requests = [
+      const [whData, presetData, carrierData, userData, roleData] = await Promise.all([
         apiFetch("/warehouses"),
         apiFetch("/parcel-presets"),
         apiFetch("/carriers"),
-      ];
-      if (isAdmin) {
-        requests.push(apiFetch("/users"));
-      }
-      const [whData, presetData, carrierData, userData] = await Promise.all(requests);
+        canReadUsers ? apiFetch("/users") : Promise.resolve([]),
+        canReadRoles ? apiFetch("/roles") : Promise.resolve([]),
+      ]);
       setWarehouses(whData || []);
       setPresets(presetData || []);
       setCarriers(carrierData || []);
-      if (isAdmin) {
+      if (canReadUsers) {
         setUsers(userData || []);
+      }
+      if (canReadRoles) {
+        setRoles(roleData || []);
       }
     } catch (err) {
       setError(err?.message || "Failed to load settings.");
     } finally {
       setLoading(false);
     }
-  }, [isAdmin]);
+  }, [canReadUsers, canReadRoles]);
 
   useEffect(() => {
     loadSettings();
@@ -1100,7 +1213,7 @@ export function SettingsPage() {
     { id: "warehouses", label: "Warehouses" },
     { id: "presets", label: "Parcel Presets" },
     { id: "carriers", label: "Carriers" },
-    ...(isAdmin ? [{ id: "users", label: "Users & Roles" }] : []),
+    ...(canViewUsersAndRoles ? [{ id: "users", label: "Users & Roles" }] : []),
   ];
 
   const currentTab = tabs.some((tab) => tab.id === activeTab) ? activeTab : "warehouses";
@@ -1112,7 +1225,7 @@ export function SettingsPage() {
           <h1 className="text-2xl font-semibold tracking-tight text-slate-900">Settings</h1>
           <p className="mt-1 text-sm text-slate-600">
             Configure warehouses, parcel presets, carrier adapters
-            {isAdmin ? ", and portal user roles." : "."}
+            {canViewUsersAndRoles ? ", and portal user roles." : "."}
           </p>
         </div>
         {!isAdmin && (
@@ -1175,8 +1288,16 @@ export function SettingsPage() {
           {currentTab === "carriers" && (
             <CarriersTab carriers={carriers} isAdmin={isAdmin} onRefresh={loadSettings} />
           )}
-          {currentTab === "users" && isAdmin && (
-            <UsersTab users={users} currentUserId={user?.id} onRefresh={loadSettings} />
+          {currentTab === "users" && canViewUsersAndRoles && (
+            <UsersTab
+              users={users}
+              roles={roles}
+              currentUserId={user?.id}
+              isAdmin={isAdmin}
+              canReadUsers={canReadUsers}
+              canReadRoles={canReadRoles}
+              onRefresh={loadSettings}
+            />
           )}
         </div>
       )}

@@ -33,12 +33,20 @@ def get_current_user(
     return user
 
 
-def require_roles(*allowed_roles: str) -> Callable[..., User]:
-    """Build a FastAPI dependency enforcing that the current user holds an allowed role."""
+def require_permissions(
+    *required: str,
+    any_of: tuple[str, ...] = (),
+) -> Callable[..., User]:
+    """Build a FastAPI dependency enforcing that the current user holds the required permissions."""
 
-    def _require_roles(current_user: User = Depends(get_current_user)) -> User:
-        if current_user.role not in allowed_roles:
+    def _require_permissions(current_user: User = Depends(get_current_user)) -> User:
+        perms = set(current_user.permissions)
+        if "*" in perms:
+            return current_user
+        has_all = all(perm in perms for perm in required)
+        has_any = True if not any_of else any(perm in perms for perm in any_of)
+        if not (has_all and has_any):
             raise AppError(403, "FORBIDDEN", "Insufficient permissions")
         return current_user
 
-    return _require_roles
+    return _require_permissions

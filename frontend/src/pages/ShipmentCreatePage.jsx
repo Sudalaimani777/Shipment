@@ -6,9 +6,45 @@ import { RoleGuard } from "../auth/RoleGuard";
 import { AddressForm } from "../components/AddressForm";
 import { CarrierBadge } from "../components/CarrierBadge";
 import { useToast } from "../components/ToastProvider";
+import {
+  ALLOWED_DOCUMENT_ACCEPT,
+  DOCUMENT_TYPES,
+  formatBytes,
+  formatDocumentType,
+  validateDocumentFile,
+} from "../utils/documents";
 
 const CONTROL_CLASS =
   "mt-1 block w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 shadow-2xs focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 disabled:cursor-not-allowed disabled:bg-slate-50 disabled:text-slate-500";
+
+const DRAFT_STORAGE_KEY = "sp_shipment_create_draft";
+
+const SHIPMENT_TYPES = ["PARCEL", "FREIGHT", "LTL", "FTL"];
+const TRANSPORT_MODES = ["ROAD", "AIR", "SEA", "RAIL"];
+const PRIORITIES = ["STANDARD", "EXPRESS", "URGENT"];
+
+const EMPTY_CHARGES = {
+  base_charge: "0.00",
+  fuel_surcharge: "0.00",
+  insurance_fee: "0.00",
+  tax_amount: "0.00",
+};
+
+const CHARGE_FIELDS = [
+  { name: "base_charge", label: "Base Charge ($)" },
+  { name: "fuel_surcharge", label: "Fuel Surcharge ($)" },
+  { name: "insurance_fee", label: "Insurance Fee ($)" },
+  { name: "tax_amount", label: "Tax Amount ($)" },
+];
+
+const INITIAL_ERRORS = {
+  originWarehouseId: "",
+  recipient: {},
+  parcel: {},
+  charges: {},
+  packagesCount: "",
+  deliveryDate: "",
+};
 
 const EMPTY_RECIPIENT = {
   label: "",
@@ -84,11 +120,22 @@ function buildRecipientPayload(recipient) {
   };
 }
 
-function validateForm({ originWarehouseId, recipient, parcel }) {
+function validateForm({
+  originWarehouseId,
+  recipient,
+  parcel,
+  packagesCount,
+  shipmentDate,
+  deliveryDate,
+  charges,
+}) {
   const fieldErrors = {
     originWarehouseId: "",
     recipient: {},
     parcel: {},
+    charges: {},
+    packagesCount: "",
+    deliveryDate: "",
   };
 
   if (!originWarehouseId) {
@@ -127,10 +174,30 @@ function validateForm({ originWarehouseId, recipient, parcel }) {
     }
   }
 
+  const pkgNum = Number(packagesCount);
+  if (!Number.isInteger(pkgNum) || pkgNum < 1) {
+    fieldErrors.packagesCount = "Packages count must be at least 1.";
+  }
+
+  if (shipmentDate && deliveryDate && deliveryDate < shipmentDate) {
+    fieldErrors.deliveryDate = "Delivery date must be on or after shipment date.";
+  }
+
+  for (const field of CHARGE_FIELDS) {
+    const raw = charges?.[field.name];
+    const val = raw === "" || raw === null || raw === undefined ? 0 : Number(raw);
+    if (!Number.isFinite(val) || val < 0) {
+      fieldErrors.charges[field.name] = "Must be 0 or greater.";
+    }
+  }
+
   const hasErrors =
     Boolean(fieldErrors.originWarehouseId) ||
+    Boolean(fieldErrors.packagesCount) ||
+    Boolean(fieldErrors.deliveryDate) ||
     Object.keys(fieldErrors.recipient).length > 0 ||
-    Object.keys(fieldErrors.parcel).length > 0;
+    Object.keys(fieldErrors.parcel).length > 0 ||
+    Object.keys(fieldErrors.charges).length > 0;
 
   return { hasErrors, fieldErrors };
 }
@@ -153,10 +220,10 @@ export function ShipmentCreatePage() {
   const { id } = useParams();
   const isEditMode = Boolean(id);
   const navigate = useNavigate();
-  const { user } = useAuth();
+  const { hasPermission } = useAuth();
   const { showToast } = useToast();
 
-  const canMutate = user && (user.role === "admin" || user.role === "operator");
+  const canMutate = hasPermission("shipments:write");
 
   const [warehouses, setWarehouses] = useState([]);
   const [presets, setPresets] = useState([]);
@@ -172,15 +239,26 @@ export function ShipmentCreatePage() {
   const [parcel, setParcel] = useState(EMPTY_PARCEL);
   const [saveRecipient, setSaveRecipient] = useState(false);
 
+  const [shipmentType, setShipmentType] = useState("PARCEL");
+  const [mode, setMode] = useState("ROAD");
+  const [priority, setPriority] = useState("STANDARD");
+  const [packagesCount, setPackagesCount] = useState("1");
+  const [driverName, setDriverName] = useState("");
+  const [driverPhone, setDriverPhone] = useState("");
+  const [shipmentDate, setShipmentDate] = useState("");
+  const [deliveryDate, setDeliveryDate] = useState("");
+  const [charges, setCharges] = useState(EMPTY_CHARGES);
+
+  const [previewNumbers, setPreviewNumbers] = useState(null);
+  const [restoredLocalDraft, setRestoredLocalDraft] = useState(false);
+  const [draftDirty, setDraftDirty] = useState(false);
+  const [reviewMode, setReviewMode] = useState(null);
+
   const [draftMeta, setDraftMeta] = useState(null);
   const [loadingPage, setLoadingPage] = useState(true);
   const [loadError, setLoadError] = useState("");
 
-  const [errors, setErrors] = useState({
-    originWarehouseId: "",
-    recipient: {},
-    parcel: {},
-  });
+  const [errors, setErrors] = useState(INITIAL_ERRORS);
   const [rateError, setRateError] = useState("");
   const [submitError, setSubmitError] = useState("");
 
@@ -189,9 +267,14 @@ export function ShipmentCreatePage() {
   const [quotingRates, setQuotingRates] = useState(false);
   const [selectedQuoteKey, setSelectedQuoteKey] = useState("");
   const [submittingMode, setSubmittingMode] = useState(null);
+  const [queuedDocuments, setQueuedDocuments] = useState([]);
+  const [docTypeToQueue, setDocTypeToQueue] = useState(DOCUMENT_TYPES[0].value);
+  const [docQueueError, setDocQueueError] = useState("");
 
   const hasSearchedRef = useRef(false);
   const rateRequestIdRef = useRef(0);
+  const draftHydratedRef = useRef(false);
+  const docFileInputRef = useRef(null);
 
   useEffect(() => {
     if (!canMutate) {
@@ -200,6 +283,7 @@ export function ShipmentCreatePage() {
     }
 
     let cancelled = false;
+    draftHydratedRef.current = false;
     setLoadingPage(true);
     setLoadError("");
     setWarehouses([]);
@@ -215,8 +299,21 @@ export function ShipmentCreatePage() {
     setRecipient(EMPTY_RECIPIENT);
     setParcel(EMPTY_PARCEL);
     setSaveRecipient(false);
+    setShipmentType("PARCEL");
+    setMode("ROAD");
+    setPriority("STANDARD");
+    setPackagesCount("1");
+    setDriverName("");
+    setDriverPhone("");
+    setShipmentDate("");
+    setDeliveryDate("");
+    setCharges(EMPTY_CHARGES);
+    setPreviewNumbers(null);
+    setRestoredLocalDraft(false);
+    setDraftDirty(false);
+    setReviewMode(null);
     setDraftMeta(null);
-    setErrors({ originWarehouseId: "", recipient: {}, parcel: {} });
+    setErrors(INITIAL_ERRORS);
     setRateError("");
     setSubmitError("");
     rateRequestIdRef.current += 1;
@@ -225,6 +322,12 @@ export function ShipmentCreatePage() {
     setRatesRequested(false);
     setSelectedQuoteKey("");
     setSubmittingMode(null);
+    setQueuedDocuments([]);
+    setDocTypeToQueue(DOCUMENT_TYPES[0].value);
+    setDocQueueError("");
+    if (docFileInputRef.current) {
+      docFileInputRef.current.value = "";
+    }
 
     const requests = [
       apiFetch("/warehouses?active_only=true").catch((err) => {
@@ -240,10 +343,12 @@ export function ShipmentCreatePage() {
 
     if (isEditMode) {
       requests.push(apiFetch(`/shipments/${id}`));
+    } else {
+      requests.push(apiFetch("/shipments/new-numbers").catch(() => null));
     }
 
     Promise.all(requests)
-      .then(([whList, presetList, recipientList, shipmentData]) => {
+      .then(([whList, presetList, recipientList, fourthResult]) => {
         if (cancelled) return;
         const safeWarehouses = Array.isArray(whList) ? whList : [];
         const safePresets = Array.isArray(presetList) ? presetList : [];
@@ -253,7 +358,8 @@ export function ShipmentCreatePage() {
         setPresets(safePresets);
         setSavedRecipients(safeRecipients);
 
-        if (isEditMode && shipmentData?.id) {
+        if (isEditMode && fourthResult?.id) {
+          const shipmentData = fourthResult;
           setDraftMeta({
             id: shipmentData.id,
             shipment_number: shipmentData.shipment_number,
@@ -269,12 +375,96 @@ export function ShipmentCreatePage() {
             height_cm: shipmentData.height_cm != null ? String(shipmentData.height_cm) : "",
             weight_kg: shipmentData.weight_kg != null ? String(shipmentData.weight_kg) : "",
           });
+          setShipmentType(shipmentData.shipment_type || "PARCEL");
+          setMode(shipmentData.mode || "ROAD");
+          setPriority(shipmentData.priority || "STANDARD");
+          setPackagesCount(
+            shipmentData.packages_count != null ? String(shipmentData.packages_count) : "1"
+          );
+          setDriverName(shipmentData.driver_name || "");
+          setDriverPhone(shipmentData.driver_phone || "");
+          setShipmentDate(
+            shipmentData.shipment_date ? String(shipmentData.shipment_date).slice(0, 10) : ""
+          );
+          setDeliveryDate(
+            shipmentData.delivery_date ? String(shipmentData.delivery_date).slice(0, 10) : ""
+          );
+          setCharges({
+            base_charge:
+              shipmentData.base_charge != null ? String(shipmentData.base_charge) : "0.00",
+            fuel_surcharge:
+              shipmentData.fuel_surcharge != null ? String(shipmentData.fuel_surcharge) : "0.00",
+            insurance_fee:
+              shipmentData.insurance_fee != null ? String(shipmentData.insurance_fee) : "0.00",
+            tax_amount:
+              shipmentData.tax_amount != null ? String(shipmentData.tax_amount) : "0.00",
+          });
         } else if (!isEditMode) {
+          if (fourthResult?.shipment_number) {
+            setPreviewNumbers(fourthResult);
+          }
+
+          let parsedDraft = null;
+          try {
+            const rawDraft = localStorage.getItem(DRAFT_STORAGE_KEY);
+            if (rawDraft) {
+              const candidate = JSON.parse(rawDraft);
+              if (candidate && typeof candidate === "object") {
+                parsedDraft = candidate;
+              }
+            }
+          } catch {
+            parsedDraft = null;
+          }
+
           const defaultWarehouse =
             safeWarehouses.find((wh) => wh.is_default) || safeWarehouses[0] || null;
-          if (defaultWarehouse) {
+
+          if (parsedDraft) {
+            const draftWhId = parsedDraft.originWarehouseId;
+            setOriginWarehouseId(
+              draftWhId || (defaultWarehouse ? defaultWarehouse.id : "")
+            );
+            setOrderReference(parsedDraft.orderReference || "");
+            setRecipient({
+              ...EMPTY_RECIPIENT,
+              ...(parsedDraft.recipient && typeof parsedDraft.recipient === "object"
+                ? parsedDraft.recipient
+                : {}),
+            });
+            setParcel({
+              ...EMPTY_PARCEL,
+              ...(parsedDraft.parcel && typeof parsedDraft.parcel === "object"
+                ? parsedDraft.parcel
+                : {}),
+            });
+            setSaveRecipient(Boolean(parsedDraft.saveRecipient));
+            setShipmentType(parsedDraft.shipmentType || "PARCEL");
+            setMode(parsedDraft.mode || "ROAD");
+            setPriority(parsedDraft.priority || "STANDARD");
+            setPackagesCount(
+              parsedDraft.packagesCount != null ? String(parsedDraft.packagesCount) : "1"
+            );
+            setDriverName(parsedDraft.driverName || "");
+            setDriverPhone(parsedDraft.driverPhone || "");
+            setShipmentDate(parsedDraft.shipmentDate || "");
+            setDeliveryDate(parsedDraft.deliveryDate || "");
+            setCharges({
+              base_charge:
+                parsedDraft.baseCharge ?? parsedDraft.charges?.base_charge ?? "0.00",
+              fuel_surcharge:
+                parsedDraft.fuelSurcharge ?? parsedDraft.charges?.fuel_surcharge ?? "0.00",
+              insurance_fee:
+                parsedDraft.insuranceFee ?? parsedDraft.charges?.insurance_fee ?? "0.00",
+              tax_amount:
+                parsedDraft.taxAmount ?? parsedDraft.charges?.tax_amount ?? "0.00",
+            });
+            setRestoredLocalDraft(true);
+          } else if (defaultWarehouse) {
             setOriginWarehouseId(defaultWarehouse.id);
           }
+
+          draftHydratedRef.current = true;
         }
       })
       .catch((err) => {
@@ -320,6 +510,57 @@ export function ShipmentCreatePage() {
     };
   }, [canMutate, recipientSearch]);
 
+  useEffect(() => {
+    if (isEditMode || !canMutate || loadingPage || !draftHydratedRef.current || !draftDirty) {
+      return;
+    }
+    try {
+      localStorage.setItem(
+        DRAFT_STORAGE_KEY,
+        JSON.stringify({
+          originWarehouseId,
+          orderReference,
+          recipient,
+          parcel,
+          saveRecipient,
+          shipmentType,
+          mode,
+          priority,
+          packagesCount,
+          driverName,
+          driverPhone,
+          shipmentDate,
+          deliveryDate,
+          baseCharge: charges.base_charge,
+          fuelSurcharge: charges.fuel_surcharge,
+          insuranceFee: charges.insurance_fee,
+          taxAmount: charges.tax_amount,
+        })
+      );
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [
+    isEditMode,
+    canMutate,
+    loadingPage,
+    draftDirty,
+    originWarehouseId,
+    orderReference,
+    recipient,
+    parcel,
+    saveRecipient,
+    shipmentType,
+    mode,
+    priority,
+    packagesCount,
+    driverName,
+    driverPhone,
+    shipmentDate,
+    deliveryDate,
+    charges,
+  ]);
+
   const warehouseOptions = useMemo(() => {
     if (
       originWarehouseId &&
@@ -353,6 +594,29 @@ export function ShipmentCreatePage() {
     [rates, selectedQuoteKey]
   );
 
+  const liveVolumetricWeightKg = useMemo(() => {
+    const l = Number(parcel.length_cm);
+    const w = Number(parcel.width_cm);
+    const h = Number(parcel.height_cm);
+    const count = Number.parseInt(packagesCount, 10);
+    if (!Number.isFinite(l) || !Number.isFinite(w) || !Number.isFinite(h) || l <= 0 || w <= 0 || h <= 0) {
+      return 0;
+    }
+    const pkgCount = Number.isFinite(count) && count >= 1 ? count : 1;
+    return ((l * w * h) / 5000) * pkgCount;
+  }, [parcel.length_cm, parcel.width_cm, parcel.height_cm, packagesCount]);
+
+  const liveChargesSummary = useMemo(() => {
+    const base = Math.max(0, Number(charges.base_charge) || 0);
+    const fuel = Math.max(0, Number(charges.fuel_surcharge) || 0);
+    const insurance = Math.max(0, Number(charges.insurance_fee) || 0);
+    const tax = Math.max(0, Number(charges.tax_amount) || 0);
+    const subtotal = base + fuel + insurance;
+    const rateFallback = selectedQuote ? Math.max(0, Number(selectedQuote.rate_amount) || 0) : 0;
+    const total = subtotal > 0 || tax > 0 ? subtotal + tax : rateFallback;
+    return { subtotal, tax, total };
+  }, [charges, selectedQuote]);
+
   const nonDraftBlocked = Boolean(isEditMode && draftMeta?.status && draftMeta.status !== "draft");
   const formDisabled =
     loadingPage || submittingMode !== null || nonDraftBlocked || Boolean(loadError);
@@ -366,10 +630,99 @@ export function ShipmentCreatePage() {
     setRateError("");
   };
 
+  const markDraftDirty = () => {
+    if (!isEditMode && draftHydratedRef.current) {
+      setDraftDirty(true);
+    }
+  };
+
+  const clearLocalDraft = () => {
+    if (isEditMode) return;
+    draftHydratedRef.current = false;
+    setDraftDirty(false);
+    setRestoredLocalDraft(false);
+    try {
+      localStorage.removeItem(DRAFT_STORAGE_KEY);
+    } catch {
+      // Ignore storage errors
+    }
+  };
+
+  const handleDiscardLocalDraft = () => {
+    if (isEditMode) return;
+    try {
+      localStorage.removeItem(DRAFT_STORAGE_KEY);
+    } catch {
+      // Ignore storage errors
+    }
+    setRestoredLocalDraft(false);
+    setDraftDirty(false);
+    const defaultWarehouse =
+      warehouses.find((wh) => wh.is_default) || warehouses[0] || null;
+    setOriginWarehouseId(defaultWarehouse ? defaultWarehouse.id : "");
+    setOrderReference("");
+    setSelectedRecipientId("");
+    setSelectedPresetId("");
+    setRecipient(EMPTY_RECIPIENT);
+    setParcel(EMPTY_PARCEL);
+    setSaveRecipient(false);
+    setShipmentType("PARCEL");
+    setMode("ROAD");
+    setPriority("STANDARD");
+    setPackagesCount("1");
+    setDriverName("");
+    setDriverPhone("");
+    setShipmentDate("");
+    setDeliveryDate("");
+    setCharges(EMPTY_CHARGES);
+    setErrors(INITIAL_ERRORS);
+    setSubmitError("");
+    setQueuedDocuments([]);
+    setDocTypeToQueue(DOCUMENT_TYPES[0].value);
+    setDocQueueError("");
+    if (docFileInputRef.current) {
+      docFileInputRef.current.value = "";
+    }
+    invalidateRates();
+  };
+
+  const handleQueueDocumentFiles = (event) => {
+    const files = Array.from(event.target.files || []);
+    if (files.length === 0) return;
+
+    const invalidMessages = [];
+    const validItems = [];
+    for (const file of files) {
+      const err = validateDocumentFile(file);
+      if (err) {
+        invalidMessages.push(`${file.name}: ${err}`);
+      } else {
+        validItems.push({
+          id: `${Date.now()}-${Math.random().toString(36).slice(2, 9)}`,
+          file,
+          documentType: docTypeToQueue,
+        });
+      }
+    }
+
+    if (validItems.length > 0) {
+      setQueuedDocuments((prev) => [...prev, ...validItems]);
+    }
+    setDocQueueError(invalidMessages.join(" "));
+    if (docFileInputRef.current) {
+      docFileInputRef.current.value = "";
+    }
+  };
+
+  const handleRemoveQueuedDocument = (itemId) => {
+    setQueuedDocuments((prev) => prev.filter((item) => item.id !== itemId));
+  };
+
   const handleOriginChange = (nextWarehouseId) => {
     setOriginWarehouseId(nextWarehouseId);
     setErrors((prev) => ({ ...prev, originWarehouseId: "" }));
     setSubmitError("");
+    markDraftDirty();
     invalidateRates();
   };
 
@@ -383,6 +736,7 @@ export function ShipmentCreatePage() {
     setRecipient(nextRecipient);
     setSelectedRecipientId("");
     setSubmitError("");
+    markDraftDirty();
     setErrors((prev) => {
       const updatedRecipientErrors = { ...prev.recipient };
       for (const key of Object.keys(updatedRecipientErrors)) {
@@ -407,12 +761,14 @@ export function ShipmentCreatePage() {
     setRecipient(mapRecipientFromSnapshot(match));
     setErrors((prev) => ({ ...prev, recipient: {} }));
     setSubmitError("");
+    markDraftDirty();
     invalidateRates();
   };
 
   const handlePresetPick = (presetId) => {
     setSelectedPresetId(presetId);
     setSubmitError("");
+    markDraftDirty();
     if (!presetId) return;
 
     const preset = presets.find((item) => item.id === presetId);
@@ -432,6 +788,7 @@ export function ShipmentCreatePage() {
     setSelectedPresetId("");
     setParcel((prev) => ({ ...prev, [fieldName]: nextValue }));
     setSubmitError("");
+    markDraftDirty();
     setErrors((prev) => {
       if (!prev.parcel[fieldName]) return prev;
       const nextParcelErrors = { ...prev.parcel };
@@ -439,6 +796,18 @@ export function ShipmentCreatePage() {
       return { ...prev, parcel: nextParcelErrors };
     });
     invalidateRates();
+  };
+
+  const handleChargeFieldChange = (fieldName, nextValue) => {
+    setCharges((prev) => ({ ...prev, [fieldName]: nextValue }));
+    setSubmitError("");
+    markDraftDirty();
+    setErrors((prev) => {
+      if (!prev.charges?.[fieldName]) return prev;
+      const nextChargeErrors = { ...prev.charges };
+      delete nextChargeErrors[fieldName];
+      return { ...prev, charges: nextChargeErrors };
+    });
   };
 
   const handleGetRates = async () => {
@@ -450,6 +819,10 @@ export function ShipmentCreatePage() {
       originWarehouseId,
       recipient,
       parcel,
+      packagesCount,
+      shipmentDate,
+      deliveryDate,
+      charges,
     });
 
     if (hasErrors) {
@@ -504,9 +877,21 @@ export function ShipmentCreatePage() {
     length_cm: Number(parcel.length_cm),
     width_cm: Number(parcel.width_cm),
     height_cm: Number(parcel.height_cm),
+    shipment_type: shipmentType,
+    mode,
+    priority,
+    packages_count: Number.parseInt(packagesCount, 10) || 1,
+    driver_name: driverName.trim() || null,
+    driver_phone: driverPhone.trim() || null,
+    shipment_date: shipmentDate || null,
+    delivery_date: deliveryDate || null,
+    base_charge: Number(charges.base_charge || 0),
+    fuel_surcharge: Number(charges.fuel_surcharge || 0),
+    insurance_fee: Number(charges.insurance_fee || 0),
+    tax_amount: Number(charges.tax_amount || 0),
   });
 
-  const handleSaveDraft = async () => {
+  const handleSaveDraft = () => {
     setSubmitError("");
     setRateError("");
 
@@ -514,6 +899,10 @@ export function ShipmentCreatePage() {
       originWarehouseId,
       recipient,
       parcel,
+      packagesCount,
+      shipmentDate,
+      deliveryDate,
+      charges,
     });
     setErrors(fieldErrors);
     if (hasErrors) {
@@ -521,6 +910,75 @@ export function ShipmentCreatePage() {
       return;
     }
 
+    setReviewMode("draft");
+  };
+
+  const handleBookAndLabel = () => {
+    setSubmitError("");
+    setRateError("");
+
+    const { hasErrors, fieldErrors } = validateForm({
+      originWarehouseId,
+      recipient,
+      parcel,
+      packagesCount,
+      shipmentDate,
+      deliveryDate,
+      charges,
+    });
+    setErrors(fieldErrors);
+
+    if (!selectedQuote) {
+      setRateError("Please get rates and select a carrier rate before booking.");
+      return;
+    }
+
+    if (hasErrors) {
+      setSubmitError("Please fix the highlighted fields before booking.");
+      return;
+    }
+
+    setReviewMode("book");
+  };
+
+  const uploadQueuedDocuments = async (shipmentId, queue) => {
+    const failedFiles = [];
+    for (const item of queue) {
+      const formData = new FormData();
+      formData.append("file", item.file);
+      formData.append("document_type", item.documentType);
+      try {
+        await apiFetch(`/shipments/${shipmentId}/documents`, {
+          method: "POST",
+          body: formData,
+        });
+      } catch {
+        failedFiles.push(item.file.name);
+      }
+    }
+    return failedFiles;
+  };
+
+  const finalizeShipmentSave = async (savedId, successMessage) => {
+    clearLocalDraft();
+    const failedFiles =
+      queuedDocuments.length > 0
+        ? await uploadQueuedDocuments(savedId, queuedDocuments)
+        : [];
+    setReviewMode(null);
+    setQueuedDocuments([]);
+    if (failedFiles.length > 0) {
+      showToast(
+        `Shipment saved, but failed to upload: ${failedFiles.join(", ")}`,
+        "warning"
+      );
+    } else {
+      showToast(successMessage, "success");
+    }
+    navigate(`/shipments/${savedId}`);
+  };
+
+  const executeDraftSubmit = async () => {
     setSubmittingMode("draft");
     try {
       const basePayload = buildBaseShipmentPayload();
@@ -538,38 +996,22 @@ export function ShipmentCreatePage() {
             }),
           });
 
-      showToast(isEditMode ? "Draft shipment updated" : "Draft shipment saved", "success");
-      navigate(`/shipments/${result?.id || id}`);
+      await finalizeShipmentSave(
+        result?.id || id,
+        isEditMode ? "Draft shipment updated" : "Draft shipment saved"
+      );
     } catch (err) {
       const msg = err?.message || "Failed to save draft shipment.";
       setSubmitError(msg);
+      setReviewMode(null);
       showToast(msg, "error");
     } finally {
       setSubmittingMode(null);
     }
   };
 
-  const handleBookAndLabel = async () => {
-    setSubmitError("");
-    setRateError("");
-
-    const { hasErrors, fieldErrors } = validateForm({
-      originWarehouseId,
-      recipient,
-      parcel,
-    });
-    setErrors(fieldErrors);
-
-    if (!selectedQuote) {
-      setRateError("Please get rates and select a carrier rate before booking.");
-      return;
-    }
-
-    if (hasErrors) {
-      setSubmitError("Please fix the highlighted fields before booking.");
-      return;
-    }
-
+  const executeBookSubmit = async () => {
+    if (!selectedQuote) return;
     setSubmittingMode("book");
     try {
       const basePayload = buildBaseShipmentPayload();
@@ -600,11 +1042,14 @@ export function ShipmentCreatePage() {
         });
       }
 
-      showToast("Shipment booked and label generated", "success");
-      navigate(`/shipments/${result?.id || id}`);
+      await finalizeShipmentSave(
+        result?.id || id,
+        "Shipment booked and label generated"
+      );
     } catch (err) {
       const msg = err?.message || "Failed to book shipment.";
       setSubmitError(msg);
+      setReviewMode(null);
       showToast(msg, "error");
     } finally {
       setSubmittingMode(null);
@@ -613,13 +1058,13 @@ export function ShipmentCreatePage() {
 
   return (
     <RoleGuard
-      roles={["admin", "operator"]}
+      permission="shipments:write"
       fallback={
         <div className="rounded-xl border border-rose-200 bg-rose-50 p-6 text-sm text-rose-900">
           <h1 className="text-lg font-semibold">Access Denied</h1>
           <p className="mt-1">
             You do not have permission to create or edit shipments. Contact an administrator to
-            request operator access.
+            request write access.
           </p>
           <Link
             to="/shipments"
@@ -638,9 +1083,16 @@ export function ShipmentCreatePage() {
                 ← Back to Shipments
               </Link>
             </div>
-            <h1 className="mt-1 text-2xl font-semibold tracking-tight text-slate-900">
-              {isEditMode ? "Edit Shipment" : "Create Shipment"}
-            </h1>
+            <div className="flex flex-wrap items-center gap-3">
+              <h1 className="mt-1 text-2xl font-semibold tracking-tight text-slate-900">
+                {isEditMode ? "Edit Shipment" : "Create Shipment"}
+              </h1>
+              {!isEditMode && previewNumbers?.shipment_number && (
+                <span className="mt-1 inline-flex items-center rounded-full border border-indigo-200 bg-indigo-50 px-3 py-1 text-xs font-semibold text-indigo-700">
+                  Next #: {previewNumbers.shipment_number}
+                </span>
+              )}
+            </div>
             <p className="mt-1 text-sm text-slate-600">
               {isEditMode
                 ? draftMeta?.shipment_number
@@ -650,6 +1102,19 @@ export function ShipmentCreatePage() {
             </p>
           </div>
         </div>
+
+        {!isEditMode && restoredLocalDraft && (
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-sky-200 bg-sky-50 px-4 py-3 text-sm text-sky-900">
+            <span>Restored saved local draft from your browser.</span>
+            <button
+              type="button"
+              onClick={handleDiscardLocalDraft}
+              className="rounded-lg border border-sky-300 bg-white px-3 py-1.5 text-xs font-semibold text-sky-900 hover:bg-sky-100"
+            >
+              Discard Local Draft
+            </button>
+          </div>
+        )}
 
         {loadError && (
           <div
@@ -800,7 +1265,10 @@ export function ShipmentCreatePage() {
                     <input
                       type="checkbox"
                       checked={saveRecipient}
-                      onChange={(e) => setSaveRecipient(e.target.checked)}
+                      onChange={(e) => {
+                        setSaveRecipient(e.target.checked);
+                        markDraftDirty();
+                      }}
                       disabled={formDisabled}
                       className="h-4 w-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
                     />
@@ -859,7 +1327,10 @@ export function ShipmentCreatePage() {
                     type="text"
                     maxLength={80}
                     value={orderReference}
-                    onChange={(e) => setOrderReference(e.target.value)}
+                    onChange={(e) => {
+                      setOrderReference(e.target.value);
+                      markDraftDirty();
+                    }}
                     disabled={formDisabled}
                     placeholder="Optional (e.g. ORD-1042)"
                     className={CONTROL_CLASS}
@@ -911,6 +1382,348 @@ export function ShipmentCreatePage() {
                   );
                 })}
               </div>
+
+              <div className="grid grid-cols-1 gap-4 border-t border-slate-100 pt-4 sm:grid-cols-4">
+                <div>
+                  <label htmlFor="shipment-type" className="block text-xs font-medium text-slate-700">
+                    Shipment Type
+                  </label>
+                  <select
+                    id="shipment-type"
+                    name="shipment_type"
+                    value={shipmentType}
+                    onChange={(e) => {
+                      setShipmentType(e.target.value);
+                      markDraftDirty();
+                    }}
+                    disabled={formDisabled}
+                    className={CONTROL_CLASS}
+                  >
+                    {SHIPMENT_TYPES.map((type) => (
+                      <option key={type} value={type}>
+                        {type}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label htmlFor="transport-mode" className="block text-xs font-medium text-slate-700">
+                    Transport Mode
+                  </label>
+                  <select
+                    id="transport-mode"
+                    name="mode"
+                    value={mode}
+                    onChange={(e) => {
+                      setMode(e.target.value);
+                      markDraftDirty();
+                    }}
+                    disabled={formDisabled}
+                    className={CONTROL_CLASS}
+                  >
+                    {TRANSPORT_MODES.map((m) => (
+                      <option key={m} value={m}>
+                        {m}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label htmlFor="shipment-priority" className="block text-xs font-medium text-slate-700">
+                    Priority
+                  </label>
+                  <select
+                    id="shipment-priority"
+                    name="priority"
+                    value={priority}
+                    onChange={(e) => {
+                      setPriority(e.target.value);
+                      markDraftDirty();
+                    }}
+                    disabled={formDisabled}
+                    className={CONTROL_CLASS}
+                  >
+                    {PRIORITIES.map((p) => (
+                      <option key={p} value={p}>
+                        {p}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label htmlFor="packages-count" className="block text-xs font-medium text-slate-700">
+                    Packages Count
+                  </label>
+                  <input
+                    id="packages-count"
+                    name="packages_count"
+                    type="number"
+                    min="1"
+                    step="1"
+                    value={packagesCount}
+                    onChange={(e) => {
+                      setPackagesCount(e.target.value);
+                      markDraftDirty();
+                      setErrors((prev) => ({ ...prev, packagesCount: "" }));
+                    }}
+                    disabled={formDisabled}
+                    className={CONTROL_CLASS}
+                  />
+                  {errors.packagesCount && (
+                    <p className="mt-1 text-xs text-rose-600">{errors.packagesCount}</p>
+                  )}
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-xs">
+                <span className="font-medium text-slate-600">
+                  Live Volumetric Weight ((L × W × H) / 5000 × packages)
+                </span>
+                <span
+                  data-testid="live-volumetric-weight"
+                  className="font-semibold text-slate-900 tabular-nums"
+                >
+                  {liveVolumetricWeightKg.toFixed(2)} kg
+                </span>
+              </div>
+            </section>
+
+            {/* Driver, Dates & Charges */}
+            <section className="rounded-xl border border-slate-200 bg-white p-5 shadow-2xs space-y-4">
+              <div>
+                <h2 className="text-base font-semibold text-slate-900">
+                  4. Logistics, Schedule &amp; Charges
+                </h2>
+                <p className="mt-0.5 text-xs text-slate-500">
+                  Optional driver assignment, planned schedule, and itemized freight charges.
+                </p>
+              </div>
+
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                <div>
+                  <label htmlFor="driver-name" className="block text-xs font-medium text-slate-700">
+                    Driver Name
+                  </label>
+                  <input
+                    id="driver-name"
+                    name="driver_name"
+                    type="text"
+                    maxLength={120}
+                    value={driverName}
+                    onChange={(e) => {
+                      setDriverName(e.target.value);
+                      markDraftDirty();
+                    }}
+                    disabled={formDisabled}
+                    placeholder="Optional driver name"
+                    className={CONTROL_CLASS}
+                  />
+                </div>
+
+                <div>
+                  <label htmlFor="driver-phone" className="block text-xs font-medium text-slate-700">
+                    Driver Phone
+                  </label>
+                  <input
+                    id="driver-phone"
+                    name="driver_phone"
+                    type="text"
+                    maxLength={40}
+                    value={driverPhone}
+                    onChange={(e) => {
+                      setDriverPhone(e.target.value);
+                      markDraftDirty();
+                    }}
+                    disabled={formDisabled}
+                    placeholder="Optional driver phone"
+                    className={CONTROL_CLASS}
+                  />
+                </div>
+
+                <div>
+                  <label htmlFor="shipment-date" className="block text-xs font-medium text-slate-700">
+                    Shipment Date
+                  </label>
+                  <input
+                    id="shipment-date"
+                    name="shipment_date"
+                    type="date"
+                    value={shipmentDate}
+                    onChange={(e) => {
+                      setShipmentDate(e.target.value);
+                      markDraftDirty();
+                      setErrors((prev) => ({ ...prev, deliveryDate: "" }));
+                    }}
+                    disabled={formDisabled}
+                    className={CONTROL_CLASS}
+                  />
+                </div>
+
+                <div>
+                  <label htmlFor="delivery-date" className="block text-xs font-medium text-slate-700">
+                    Delivery Date
+                  </label>
+                  <input
+                    id="delivery-date"
+                    name="delivery_date"
+                    type="date"
+                    value={deliveryDate}
+                    onChange={(e) => {
+                      setDeliveryDate(e.target.value);
+                      markDraftDirty();
+                      setErrors((prev) => ({ ...prev, deliveryDate: "" }));
+                    }}
+                    disabled={formDisabled}
+                    aria-invalid={errors.deliveryDate ? "true" : undefined}
+                    className={CONTROL_CLASS}
+                  />
+                  {errors.deliveryDate && (
+                    <p className="mt-1 text-xs text-rose-600">{errors.deliveryDate}</p>
+                  )}
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
+                {CHARGE_FIELDS.map((field) => {
+                  const inputId = `charge-${field.name}`;
+                  const errorMsg = errors.charges?.[field.name];
+                  return (
+                    <div key={field.name}>
+                      <label htmlFor={inputId} className="block text-xs font-medium text-slate-700">
+                        {field.label}
+                      </label>
+                      <input
+                        id={inputId}
+                        name={field.name}
+                        type="number"
+                        step="0.01"
+                        min="0"
+                        value={charges[field.name]}
+                        onChange={(e) => handleChargeFieldChange(field.name, e.target.value)}
+                        disabled={formDisabled}
+                        className={CONTROL_CLASS}
+                      />
+                      {errorMsg && <p className="mt-1 text-xs text-rose-600">{errorMsg}</p>}
+                    </div>
+                  );
+                })}
+              </div>
+
+              <div className="grid grid-cols-1 gap-3 rounded-lg border border-slate-200 bg-slate-50 p-3.5 text-xs sm:grid-cols-2">
+                <div className="flex items-center justify-between">
+                  <span className="font-medium text-slate-600">Subtotal Charges</span>
+                  <span
+                    data-testid="live-subtotal-charges"
+                    className="font-semibold text-slate-900 tabular-nums"
+                  >
+                    {formatCurrency(liveChargesSummary.subtotal)}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between">
+                  <span className="font-medium text-slate-600">Total Charges</span>
+                  <span
+                    data-testid="live-total-charges"
+                    className="font-semibold text-indigo-700 tabular-nums"
+                  >
+                    {formatCurrency(liveChargesSummary.total)}
+                  </span>
+                </div>
+              </div>
+            </section>
+
+            {/* Supporting Documents */}
+            <section className="rounded-xl border border-slate-200 bg-white p-5 shadow-2xs space-y-4">
+              <div>
+                <h2 className="text-base font-semibold text-slate-900">
+                  5. Supporting Documents
+                </h2>
+                <p className="mt-0.5 text-xs text-slate-500">
+                  Optional shipping documents (PDF, PNG, JPEG, TXT, CSV up to 10 MB each) uploaded
+                  after saving.
+                </p>
+              </div>
+
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                <div>
+                  <label
+                    htmlFor="supporting-doc-type"
+                    className="block text-xs font-medium text-slate-700"
+                  >
+                    Supporting Document Type
+                  </label>
+                  <select
+                    id="supporting-doc-type"
+                    value={docTypeToQueue}
+                    onChange={(e) => setDocTypeToQueue(e.target.value)}
+                    disabled={formDisabled}
+                    className={CONTROL_CLASS}
+                  >
+                    {DOCUMENT_TYPES.map((type) => (
+                      <option key={type.value} value={type.value}>
+                        {type.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="supporting-doc-file"
+                    className="block text-xs font-medium text-slate-700"
+                  >
+                    Supporting Document File
+                  </label>
+                  <input
+                    ref={docFileInputRef}
+                    id="supporting-doc-file"
+                    type="file"
+                    multiple
+                    accept={ALLOWED_DOCUMENT_ACCEPT}
+                    onChange={handleQueueDocumentFiles}
+                    disabled={formDisabled}
+                    className="mt-1 block w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-700 file:mr-3 file:rounded-md file:border-0 file:bg-indigo-50 file:px-2.5 file:py-1 file:text-xs file:font-semibold file:text-indigo-700 hover:file:bg-indigo-100 disabled:cursor-not-allowed disabled:bg-slate-50 disabled:opacity-50"
+                  />
+                </div>
+              </div>
+
+              {docQueueError && (
+                <p role="alert" className="text-xs font-medium text-rose-600">
+                  {docQueueError}
+                </p>
+              )}
+
+              {queuedDocuments.length > 0 && (
+                <ul className="divide-y divide-slate-200 rounded-lg border border-slate-200 bg-slate-50">
+                  {queuedDocuments.map((item) => (
+                    <li
+                      key={item.id}
+                      className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2 text-xs"
+                    >
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="inline-flex items-center rounded bg-slate-200/70 px-2 py-0.5 font-medium text-slate-700">
+                          {formatDocumentType(item.documentType)}
+                        </span>
+                        <span className="font-medium text-slate-900">{item.file.name}</span>
+                        <span className="text-slate-500 tabular-nums">
+                          ({formatBytes(item.file.size)})
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => handleRemoveQueuedDocument(item.id)}
+                        disabled={formDisabled}
+                        aria-label={`Remove ${item.file.name}`}
+                        className="rounded border border-slate-300 bg-white px-2 py-0.5 text-xs font-medium text-slate-700 hover:bg-slate-100 disabled:opacity-50"
+                      >
+                        Remove
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              )}
             </section>
           </div>
 
@@ -1054,6 +1867,117 @@ export function ShipmentCreatePage() {
           </aside>
         </div>
       </div>
+
+      {reviewMode !== null && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4 backdrop-blur-[1px]"
+          onClick={() => {
+            if (submittingMode === null) setReviewMode(null);
+          }}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="review-submit-title"
+            onClick={(event) => event.stopPropagation()}
+            className="w-full max-w-lg rounded-xl border border-slate-200 bg-white p-6 shadow-xl"
+          >
+            <h2 id="review-submit-title" className="text-lg font-semibold text-slate-900">
+              Review &amp; Submit
+            </h2>
+            <p className="mt-1 text-xs text-slate-500">
+              {reviewMode === "book"
+                ? "Confirm shipment details and carrier selection before booking."
+                : "Confirm shipment details before saving draft."}
+            </p>
+
+            <dl className="mt-4 space-y-2.5 rounded-lg border border-slate-200 bg-slate-50 p-4 text-sm">
+              <div className="flex items-start justify-between gap-3">
+                <dt className="text-slate-500">Origin</dt>
+                <dd className="text-right font-medium text-slate-900">
+                  {selectedWarehouse
+                    ? `${selectedWarehouse.name}${selectedWarehouse.code ? ` (${selectedWarehouse.code})` : ""}`
+                    : "—"}
+                </dd>
+              </div>
+              <div className="flex items-start justify-between gap-3">
+                <dt className="text-slate-500">Recipient</dt>
+                <dd className="text-right font-medium text-slate-900">
+                  {recipient.contact_name} · {recipient.city}, {recipient.state}{" "}
+                  {recipient.postal_code}
+                </dd>
+              </div>
+              <div className="flex items-start justify-between gap-3">
+                <dt className="text-slate-500">Classification</dt>
+                <dd className="text-right text-slate-800">
+                  {shipmentType} · {mode} · {priority}
+                </dd>
+              </div>
+              <div className="flex items-start justify-between gap-3">
+                <dt className="text-slate-500">Parcel &amp; Volumetric</dt>
+                <dd className="text-right text-slate-800 tabular-nums">
+                  {packagesCount} pkg · {parcel.length_cm} × {parcel.width_cm} × {parcel.height_cm}{" "}
+                  cm · {parcel.weight_kg} kg ({liveVolumetricWeightKg.toFixed(2)} kg vol.)
+                </dd>
+              </div>
+              {reviewMode === "book" && selectedQuote && (
+                <div className="flex items-start justify-between gap-3">
+                  <dt className="text-slate-500">Carrier Rate</dt>
+                  <dd className="text-right font-semibold text-slate-900">
+                    {selectedQuote.service_level} (
+                    {formatCurrency(selectedQuote.rate_amount, selectedQuote.currency)})
+                  </dd>
+                </div>
+              )}
+              <div className="flex items-start justify-between gap-3 border-t border-slate-200 pt-2">
+                <dt className="text-slate-500">Charges (Subtotal / Total)</dt>
+                <dd className="text-right font-semibold text-slate-900 tabular-nums">
+                  {formatCurrency(liveChargesSummary.subtotal)} /{" "}
+                  {formatCurrency(liveChargesSummary.total)}
+                </dd>
+              </div>
+              <div className="flex items-start justify-between gap-3 border-t border-slate-200 pt-2">
+                <dt className="text-slate-500">Supporting Documents</dt>
+                <dd className="text-right text-slate-800">
+                  {queuedDocuments.length === 0 ? (
+                    "None"
+                  ) : (
+                    <ul className="space-y-0.5">
+                      {queuedDocuments.map((item) => (
+                        <li key={item.id}>
+                          {item.file.name}{" "}
+                          <span className="text-xs text-slate-500">
+                            ({formatDocumentType(item.documentType)})
+                          </span>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </dd>
+              </div>
+            </dl>
+
+            <div className="mt-6 flex items-center justify-end gap-3">
+              <button
+                type="button"
+                disabled={submittingMode !== null}
+                onClick={() => setReviewMode(null)}
+                className="rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+              >
+                Back to Edit
+              </button>
+              <button
+                type="button"
+                disabled={submittingMode !== null}
+                onClick={reviewMode === "book" ? executeBookSubmit : executeDraftSubmit}
+                className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white shadow-xs hover:bg-indigo-700 disabled:opacity-50"
+              >
+                {submittingMode !== null ? "Submitting..." : "Confirm & Submit"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </RoleGuard>
   );
 }
