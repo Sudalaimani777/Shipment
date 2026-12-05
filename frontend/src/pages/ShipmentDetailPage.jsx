@@ -4,6 +4,7 @@ import { apiFetch } from "../api/client";
 import { RoleGuard } from "../auth/RoleGuard";
 import { CarrierBadge } from "../components/CarrierBadge";
 import { ConfirmDialog } from "../components/ConfirmDialog";
+import { DocumentsPanel } from "../components/DocumentsPanel";
 import { STATUS_META, StatusBadge } from "../components/StatusBadge";
 import { useToast } from "../components/ToastProvider";
 
@@ -689,6 +690,9 @@ export function ShipmentDetailPage() {
           </ol>
         )}
       </section>
+
+      {/* Supporting Documents */}
+      <DocumentsPanel shipmentId={shipment.id} />
 
       <ConfirmDialog
         open={voidDialogOpen}

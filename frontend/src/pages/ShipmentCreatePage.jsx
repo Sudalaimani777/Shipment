@@ -6,6 +6,13 @@ import { RoleGuard } from "../auth/RoleGuard";
 import { AddressForm } from "../components/AddressForm";
 import { CarrierBadge } from "../components/CarrierBadge";
 import { useToast } from "../components/ToastProvider";
+import {
+  ALLOWED_DOCUMENT_ACCEPT,
+  DOCUMENT_TYPES,
+  formatBytes,
+  formatDocumentType,
+  validateDocumentFile,
+} from "../utils/documents";
 
 const CONTROL_CLASS =
   "mt-1 block w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 shadow-2xs focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 disabled:cursor-not-allowed disabled:bg-slate-50 disabled:text-slate-500";
@@ -260,10 +267,14 @@ export function ShipmentCreatePage() {
   const [quotingRates, setQuotingRates] = useState(false);
   const [selectedQuoteKey, setSelectedQuoteKey] = useState("");
   const [submittingMode, setSubmittingMode] = useState(null);
+  const [queuedDocuments, setQueuedDocuments] = useState([]);
+  const [docTypeToQueue, setDocTypeToQueue] = useState(DOCUMENT_TYPES[0].value);
+  const [docQueueError, setDocQueueError] = useState("");
 
   const hasSearchedRef = useRef(false);
   const rateRequestIdRef = useRef(0);
   const draftHydratedRef = useRef(false);
+  const docFileInputRef = useRef(null);
 
   useEffect(() => {
     if (!canMutate) {
@@ -311,6 +322,12 @@ export function ShipmentCreatePage() {
     setRatesRequested(false);
     setSelectedQuoteKey("");
     setSubmittingMode(null);
+    setQueuedDocuments([]);
+    setDocTypeToQueue(DOCUMENT_TYPES[0].value);
+    setDocQueueError("");
+    if (docFileInputRef.current) {
+      docFileInputRef.current.value = "";
+    }
 
     const requests = [
       apiFetch("/warehouses?active_only=true").catch((err) => {
@@ -660,7 +677,45 @@ export function ShipmentCreatePage() {
     setCharges(EMPTY_CHARGES);
     setErrors(INITIAL_ERRORS);
     setSubmitError("");
+    setQueuedDocuments([]);
+    setDocTypeToQueue(DOCUMENT_TYPES[0].value);
+    setDocQueueError("");
+    if (docFileInputRef.current) {
+      docFileInputRef.current.value = "";
+    }
     invalidateRates();
+  };
+
+  const handleQueueDocumentFiles = (event) => {
+    const files = Array.from(event.target.files || []);
+    if (files.length === 0) return;
+
+    const invalidMessages = [];
+    const validItems = [];
+    for (const file of files) {
+      const err = validateDocumentFile(file);
+      if (err) {
+        invalidMessages.push(`${file.name}: ${err}`);
+      } else {
+        validItems.push({
+          id: `${Date.now()}-${Math.random().toString(36).slice(2, 9)}`,
+          file,
+          documentType: docTypeToQueue,
+        });
+      }
+    }
+
+    if (validItems.length > 0) {
+      setQueuedDocuments((prev) => [...prev, ...validItems]);
+    }
+    setDocQueueError(invalidMessages.join(" "));
+    if (docFileInputRef.current) {
+      docFileInputRef.current.value = "";
+    }
+  };
+
+  const handleRemoveQueuedDocument = (itemId) => {
+    setQueuedDocuments((prev) => prev.filter((item) => item.id !== itemId));
   };
 
   const handleOriginChange = (nextWarehouseId) => {
@@ -886,6 +941,43 @@ export function ShipmentCreatePage() {
     setReviewMode("book");
   };
 
+  const uploadQueuedDocuments = async (shipmentId, queue) => {
+    const failedFiles = [];
+    for (const item of queue) {
+      const formData = new FormData();
+      formData.append("file", item.file);
+      formData.append("document_type", item.documentType);
+      try {
+        await apiFetch(`/shipments/${shipmentId}/documents`, {
+          method: "POST",
+          body: formData,
+        });
+      } catch {
+        failedFiles.push(item.file.name);
+      }
+    }
+    return failedFiles;
+  };
+
+  const finalizeShipmentSave = async (savedId, successMessage) => {
+    clearLocalDraft();
+    const failedFiles =
+      queuedDocuments.length > 0
+        ? await uploadQueuedDocuments(savedId, queuedDocuments)
+        : [];
+    setReviewMode(null);
+    setQueuedDocuments([]);
+    if (failedFiles.length > 0) {
+      showToast(
+        `Shipment saved, but failed to upload: ${failedFiles.join(", ")}`,
+        "warning"
+      );
+    } else {
+      showToast(successMessage, "success");
+    }
+    navigate(`/shipments/${savedId}`);
+  };
+
   const executeDraftSubmit = async () => {
     setSubmittingMode("draft");
     try {
@@ -904,10 +996,10 @@ export function ShipmentCreatePage() {
             }),
           });
 
-      setReviewMode(null);
-      clearLocalDraft();
-      showToast(isEditMode ? "Draft shipment updated" : "Draft shipment saved", "success");
-      navigate(`/shipments/${result?.id || id}`);
+      await finalizeShipmentSave(
+        result?.id || id,
+        isEditMode ? "Draft shipment updated" : "Draft shipment saved"
+      );
     } catch (err) {
       const msg = err?.message || "Failed to save draft shipment.";
       setSubmitError(msg);
@@ -950,10 +1042,10 @@ export function ShipmentCreatePage() {
         });
       }
 
-      setReviewMode(null);
-      clearLocalDraft();
-      showToast("Shipment booked and label generated", "success");
-      navigate(`/shipments/${result?.id || id}`);
+      await finalizeShipmentSave(
+        result?.id || id,
+        "Shipment booked and label generated"
+      );
     } catch (err) {
       const msg = err?.message || "Failed to book shipment.";
       setSubmitError(msg);
@@ -1541,6 +1633,98 @@ export function ShipmentCreatePage() {
                 </div>
               </div>
             </section>
+
+            {/* Supporting Documents */}
+            <section className="rounded-xl border border-slate-200 bg-white p-5 shadow-2xs space-y-4">
+              <div>
+                <h2 className="text-base font-semibold text-slate-900">
+                  5. Supporting Documents
+                </h2>
+                <p className="mt-0.5 text-xs text-slate-500">
+                  Optional shipping documents (PDF, PNG, JPEG, TXT, CSV up to 10 MB each) uploaded
+                  after saving.
+                </p>
+              </div>
+
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                <div>
+                  <label
+                    htmlFor="supporting-doc-type"
+                    className="block text-xs font-medium text-slate-700"
+                  >
+                    Supporting Document Type
+                  </label>
+                  <select
+                    id="supporting-doc-type"
+                    value={docTypeToQueue}
+                    onChange={(e) => setDocTypeToQueue(e.target.value)}
+                    disabled={formDisabled}
+                    className={CONTROL_CLASS}
+                  >
+                    {DOCUMENT_TYPES.map((type) => (
+                      <option key={type.value} value={type.value}>
+                        {type.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="supporting-doc-file"
+                    className="block text-xs font-medium text-slate-700"
+                  >
+                    Supporting Document File
+                  </label>
+                  <input
+                    ref={docFileInputRef}
+                    id="supporting-doc-file"
+                    type="file"
+                    multiple
+                    accept={ALLOWED_DOCUMENT_ACCEPT}
+                    onChange={handleQueueDocumentFiles}
+                    disabled={formDisabled}
+                    className="mt-1 block w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-700 file:mr-3 file:rounded-md file:border-0 file:bg-indigo-50 file:px-2.5 file:py-1 file:text-xs file:font-semibold file:text-indigo-700 hover:file:bg-indigo-100 disabled:cursor-not-allowed disabled:bg-slate-50 disabled:opacity-50"
+                  />
+                </div>
+              </div>
+
+              {docQueueError && (
+                <p role="alert" className="text-xs font-medium text-rose-600">
+                  {docQueueError}
+                </p>
+              )}
+
+              {queuedDocuments.length > 0 && (
+                <ul className="divide-y divide-slate-200 rounded-lg border border-slate-200 bg-slate-50">
+                  {queuedDocuments.map((item) => (
+                    <li
+                      key={item.id}
+                      className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2 text-xs"
+                    >
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="inline-flex items-center rounded bg-slate-200/70 px-2 py-0.5 font-medium text-slate-700">
+                          {formatDocumentType(item.documentType)}
+                        </span>
+                        <span className="font-medium text-slate-900">{item.file.name}</span>
+                        <span className="text-slate-500 tabular-nums">
+                          ({formatBytes(item.file.size)})
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => handleRemoveQueuedDocument(item.id)}
+                        disabled={formDisabled}
+                        aria-label={`Remove ${item.file.name}`}
+                        className="rounded border border-slate-300 bg-white px-2 py-0.5 text-xs font-medium text-slate-700 hover:bg-slate-100 disabled:opacity-50"
+                      >
+                        Remove
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </section>
           </div>
 
           {/* Right Column: Sticky Rate Shopping & Actions */}
@@ -1750,6 +1934,25 @@ export function ShipmentCreatePage() {
                 <dd className="text-right font-semibold text-slate-900 tabular-nums">
                   {formatCurrency(liveChargesSummary.subtotal)} /{" "}
                   {formatCurrency(liveChargesSummary.total)}
+                </dd>
+              </div>
+              <div className="flex items-start justify-between gap-3 border-t border-slate-200 pt-2">
+                <dt className="text-slate-500">Supporting Documents</dt>
+                <dd className="text-right text-slate-800">
+                  {queuedDocuments.length === 0 ? (
+                    "None"
+                  ) : (
+                    <ul className="space-y-0.5">
+                      {queuedDocuments.map((item) => (
+                        <li key={item.id}>
+                          {item.file.name}{" "}
+                          <span className="text-xs text-slate-500">
+                            ({formatDocumentType(item.documentType)})
+                          </span>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
                 </dd>
               </div>
             </dl>

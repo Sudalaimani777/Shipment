@@ -414,6 +414,9 @@ describe("ShipmentCreatePage & ShipmentDetailPage", () => {
       if (url.endsWith("/shipments") && init?.method === "POST") {
         return jsonResponse(BOOKED_SHIPMENT_DETAIL, 201);
       }
+      if (url.endsWith("/shipments/shp-101/documents")) {
+        return jsonResponse([]);
+      }
       if (url.endsWith("/shipments/shp-101")) {
         return jsonResponse(BOOKED_SHIPMENT_DETAIL);
       }
@@ -479,6 +482,9 @@ describe("ShipmentCreatePage & ShipmentDetailPage", () => {
       if (url.includes("/recipient-addresses")) return jsonResponse(SAMPLE_RECIPIENTS);
       if (url.endsWith("/shipments") && init?.method === "POST") {
         return jsonResponse(DRAFT_SHIPMENT_DETAIL, 201);
+      }
+      if (url.endsWith("/shipments/shp-draft-202/documents")) {
+        return jsonResponse([]);
       }
       if (url.endsWith("/shipments/shp-draft-202") && (!init?.method || init.method === "GET")) {
         return jsonResponse(DRAFT_SHIPMENT_DETAIL);
@@ -565,6 +571,9 @@ describe("ShipmentCreatePage & ShipmentDetailPage", () => {
 
     const fetchMock = vi.fn().mockImplementation((url, init) => {
       if (url.endsWith("/auth/me")) return jsonResponse(DISPATCHER_USER);
+      if (url.endsWith("/shipments/shp-101/documents")) {
+        return jsonResponse([]);
+      }
       if (url.endsWith("/shipments/shp-101") && (!init?.method || init.method === "GET")) {
         return jsonResponse(currentShipment);
       }
@@ -715,6 +724,7 @@ describe("ShipmentCreatePage & ShipmentDetailPage", () => {
 
     const fetchMock = vi.fn().mockImplementation((url) => {
       if (url.endsWith("/auth/me")) return jsonResponse(VIEWER_USER);
+      if (url.endsWith("/shipments/shp-101/documents")) return jsonResponse([]);
       if (url.endsWith("/shipments/shp-101")) return jsonResponse(inTransitShipment);
       return jsonResponse({}, 404);
     });
@@ -740,6 +750,9 @@ describe("ShipmentCreatePage & ShipmentDetailPage", () => {
       if (url.includes("/warehouses")) return jsonResponse(SAMPLE_WAREHOUSES);
       if (url.includes("/parcel-presets")) return jsonResponse(SAMPLE_PRESETS);
       if (url.includes("/recipient-addresses")) return jsonResponse(SAMPLE_RECIPIENTS);
+      if (url.endsWith("/shipments/shp-draft-202/documents")) {
+        return jsonResponse([]);
+      }
       if (url.endsWith("/shipments/shp-draft-202") && (!init?.method || init.method === "GET")) {
         return jsonResponse(DRAFT_SHIPMENT_DETAIL);
       }
@@ -843,6 +856,9 @@ describe("ShipmentCreatePage & ShipmentDetailPage", () => {
       if (url.includes("/warehouses")) return jsonResponse(SAMPLE_WAREHOUSES);
       if (url.includes("/parcel-presets")) return jsonResponse(SAMPLE_PRESETS);
       if (url.includes("/recipient-addresses")) return jsonResponse(SAMPLE_RECIPIENTS);
+      if (url.endsWith("/shipments/shp-draft-202/documents")) {
+        return jsonResponse([]);
+      }
       if (url.endsWith("/shipments/shp-draft-202") && (!init?.method || init.method === "GET")) {
         return jsonResponse(nonDefaultDraft);
       }
@@ -962,6 +978,9 @@ describe("ShipmentCreatePage & ShipmentDetailPage", () => {
       if (url.includes("/warehouses")) return jsonResponse(SAMPLE_WAREHOUSES);
       if (url.includes("/parcel-presets")) return jsonResponse(SAMPLE_PRESETS);
       if (url.includes("/recipient-addresses")) return jsonResponse(SAMPLE_RECIPIENTS);
+      if (url.endsWith("/shipments/shp-draft-202/documents")) {
+        return jsonResponse([]);
+      }
       if (url.endsWith("/shipments/shp-draft-202") && (!init?.method || init.method === "GET")) {
         return pendingDraftPromise;
       }
@@ -1001,6 +1020,9 @@ describe("ShipmentCreatePage & ShipmentDetailPage", () => {
 
     const fetchMock = vi.fn().mockImplementation((url, init) => {
       if (url.endsWith("/auth/me")) return jsonResponse(DRIVER_USER);
+      if (url.endsWith("/shipments/shp-101/documents")) {
+        return jsonResponse([]);
+      }
       if (url.endsWith("/shipments/shp-101") && (!init?.method || init.method === "GET")) {
         return jsonResponse(currentShipment);
       }
@@ -1102,6 +1124,7 @@ describe("ShipmentCreatePage & ShipmentDetailPage", () => {
   it("hides Edit Draft, Clone, Void Shipment, and Advance Tracking for DRIVER on a draft shipment and shows Access Denied fallback when ShipmentCreatePage is rendered directly", async () => {
     const fetchMock = vi.fn().mockImplementation((url) => {
       if (url.endsWith("/auth/me")) return jsonResponse(DRIVER_USER);
+      if (url.endsWith("/shipments/shp-draft-202/documents")) return jsonResponse([]);
       if (url.endsWith("/shipments/shp-draft-202")) return jsonResponse(DRAFT_SHIPMENT_DETAIL);
       return jsonResponse({}, 404);
     });
@@ -1149,6 +1172,9 @@ describe("ShipmentCreatePage & ShipmentDetailPage", () => {
       }
       if (url.endsWith("/shipments") && init?.method === "POST") {
         return jsonResponse(BOOKED_SHIPMENT_DETAIL, 201);
+      }
+      if (url.endsWith("/shipments/shp-101/documents")) {
+        return jsonResponse([]);
       }
       if (url.endsWith("/shipments/shp-101")) {
         return jsonResponse(BOOKED_SHIPMENT_DETAIL);
@@ -1273,11 +1299,17 @@ describe("ShipmentCreatePage & ShipmentDetailPage", () => {
       if (url.includes("/warehouses")) return jsonResponse(SAMPLE_WAREHOUSES);
       if (url.includes("/parcel-presets")) return jsonResponse(SAMPLE_PRESETS);
       if (url.includes("/recipient-addresses")) return jsonResponse(SAMPLE_RECIPIENTS);
+      if (url.endsWith("/shipments/shp-draft-202/documents")) {
+        return jsonResponse([]);
+      }
       if (url.endsWith("/shipments/shp-draft-202") && (!init?.method || init.method === "GET")) {
         return jsonResponse(DRAFT_SHIPMENT_DETAIL);
       }
       if (url.endsWith("/shipments") && init?.method === "POST") {
         return jsonResponse(DRAFT_SHIPMENT_DETAIL, 201);
+      }
+      if (url.endsWith("/shipments/shp-draft-202/documents")) {
+        return jsonResponse([]);
       }
       if (url.endsWith("/shipments/shp-draft-202")) {
         return jsonResponse(DRAFT_SHIPMENT_DETAIL);
@@ -1348,6 +1380,9 @@ describe("ShipmentCreatePage & ShipmentDetailPage", () => {
 
     const fetchMock = vi.fn().mockImplementation((url, init) => {
       if (url.endsWith("/auth/me")) return jsonResponse(DRIVER_USER);
+      if (url.endsWith("/shipments/shp-101/documents")) {
+        return jsonResponse([]);
+      }
       if (url.endsWith("/shipments/shp-101") && (!init?.method || init.method === "GET")) {
         return jsonResponse(currentShipment);
       }
@@ -1427,6 +1462,9 @@ describe("ShipmentCreatePage & ShipmentDetailPage", () => {
     currentShipment = structuredClone(BOOKED_SHIPMENT_DETAIL);
     fetchMock.mockImplementation((url, init) => {
       if (url.endsWith("/auth/me")) return jsonResponse(MANAGER_USER);
+      if (url.endsWith("/shipments/shp-101/documents")) {
+        return jsonResponse([]);
+      }
       if (url.endsWith("/shipments/shp-101") && (!init?.method || init.method === "GET")) {
         return jsonResponse(currentShipment);
       }
@@ -1461,5 +1499,159 @@ describe("ShipmentCreatePage & ShipmentDetailPage", () => {
       );
     });
     expect(await screen.findByRole("heading", { name: /^Shipments$/i })).toBeInTheDocument();
+  });
+
+  it("queues supporting documents in create flow without persisting to localStorage, lists them in Review Summary, and uploads sequentially after save", async () => {
+    const uploadedOrder = [];
+    const fetchMock = vi.fn().mockImplementation((url, init) => {
+      if (url.endsWith("/auth/me")) return jsonResponse(DISPATCHER_USER);
+      if (url.includes("/warehouses")) return jsonResponse(SAMPLE_WAREHOUSES);
+      if (url.includes("/parcel-presets")) return jsonResponse(SAMPLE_PRESETS);
+      if (url.includes("/recipient-addresses")) return jsonResponse(SAMPLE_RECIPIENTS);
+      if (url.endsWith("/shipments") && init?.method === "POST") {
+        return jsonResponse(DRAFT_SHIPMENT_DETAIL, 201);
+      }
+      if (url.endsWith("/shipments/shp-draft-202/documents") && init?.method === "POST") {
+        const file = init.body.get("file");
+        const docType = init.body.get("document_type");
+        uploadedOrder.push({ name: file.name, documentType: docType });
+        return jsonResponse(
+          {
+            id: `doc-${uploadedOrder.length}`,
+            shipment_id: "shp-draft-202",
+            document_type: docType,
+            file_name: file.name,
+            content_type: file.type,
+            size_bytes: file.size,
+            uploaded_by: "user-disp-1",
+            created_at: "2026-04-10T10:15:00Z",
+          },
+          201
+        );
+      }
+      if (url.endsWith("/shipments/shp-draft-202/documents")) return jsonResponse([]);
+      if (url.endsWith("/shipments/shp-draft-202")) return jsonResponse(DRAFT_SHIPMENT_DETAIL);
+      return jsonResponse({}, 404);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    renderRoute(["/shipments/new"]);
+
+    const warehouseSelect = await screen.findByLabelText(/Origin Warehouse/i);
+    await waitFor(() => expect(warehouseSelect.value).toBe("wh-2"));
+
+    fireEvent.change(screen.getByLabelText(/Parcel Preset/i), { target: { value: "preset-1" } });
+    fillValidRecipientForm();
+
+    const docTypeSelect = screen.getByLabelText(/Supporting Document Type/i);
+    const docFileInput = screen.getByLabelText(/Supporting Document File/i);
+
+    const invoiceFile = new File(["%PDF-1.4"], "commercial-inv.pdf", { type: "application/pdf" });
+    fireEvent.change(docTypeSelect, { target: { value: "COMMERCIAL_INVOICE" } });
+    fireEvent.change(docFileInput, { target: { files: [invoiceFile] } });
+
+    const packingFile = new File(["item,qty\nbox,1"], "packing.csv", { type: "text/csv" });
+    fireEvent.change(docTypeSelect, { target: { value: "PACKING_LIST" } });
+    fireEvent.change(docFileInput, { target: { files: [packingFile] } });
+
+    expect(screen.getByText("commercial-inv.pdf")).toBeInTheDocument();
+    expect(screen.getByText("packing.csv")).toBeInTheDocument();
+
+    // Verify queued documents are NOT stored in localStorage draft
+    const rawDraft = localStorage.getItem("sp_shipment_create_draft");
+    if (rawDraft) {
+      expect(rawDraft).not.toContain("commercial-inv.pdf");
+      expect(rawDraft).not.toContain("queuedDocuments");
+    }
+
+    fireEvent.click(screen.getByRole("button", { name: /Save as Draft/i }));
+    const reviewDialog = await screen.findByRole("dialog", { name: /Review & Submit/i });
+    expect(within(reviewDialog).getByText(/commercial-inv\.pdf/i)).toBeInTheDocument();
+    expect(within(reviewDialog).getByText(/packing\.csv/i)).toBeInTheDocument();
+
+    fireEvent.click(within(reviewDialog).getByRole("button", { name: /Confirm & Submit/i }));
+
+    await waitFor(() => {
+      expect(uploadedOrder).toEqual([
+        { name: "commercial-inv.pdf", documentType: "COMMERCIAL_INVOICE" },
+        { name: "packing.csv", documentType: "PACKING_LIST" },
+      ]);
+    });
+    expect(await screen.findByRole("heading", { name: "SHP-2026-0202" })).toBeInTheDocument();
+  });
+
+  it("shows partial failure toast naming failed files and still navigates when a queued upload fails in edit/create flow", async () => {
+    let booked = false;
+    const fetchMock = vi.fn().mockImplementation((url, init) => {
+      if (url.endsWith("/auth/me")) return jsonResponse(DISPATCHER_USER);
+      if (url.includes("/warehouses")) return jsonResponse(SAMPLE_WAREHOUSES);
+      if (url.includes("/parcel-presets")) return jsonResponse(SAMPLE_PRESETS);
+      if (url.includes("/recipient-addresses")) return jsonResponse(SAMPLE_RECIPIENTS);
+      if (url.endsWith("/shipments/shp-draft-202") && (!init?.method || init.method === "GET")) {
+        return jsonResponse(
+          booked ? { ...BOOKED_SHIPMENT_DETAIL, id: "shp-draft-202" } : DRAFT_SHIPMENT_DETAIL
+        );
+      }
+      if (url.endsWith("/shipments/shp-draft-202") && init?.method === "PATCH") {
+        return jsonResponse(DRAFT_SHIPMENT_DETAIL);
+      }
+      if (url.endsWith("/shipments/rates") && init?.method === "POST") {
+        return jsonResponse(SAMPLE_QUOTES);
+      }
+      if (url.endsWith("/shipments/shp-draft-202/book") && init?.method === "POST") {
+        booked = true;
+        return jsonResponse({ ...BOOKED_SHIPMENT_DETAIL, id: "shp-draft-202" });
+      }
+      if (url.endsWith("/shipments/shp-draft-202/documents") && init?.method === "POST") {
+        const file = init.body.get("file");
+        if (file.name === "bad-upload.pdf") {
+          return jsonResponse({ error: { code: "STORAGE_ERROR", message: "Disk full" } }, 500);
+        }
+        return jsonResponse(
+          {
+            id: "doc-ok-1",
+            shipment_id: "shp-draft-202",
+            document_type: "CUSTOMS",
+            file_name: file.name,
+            content_type: file.type,
+            size_bytes: file.size,
+            uploaded_by: "user-disp-1",
+            created_at: "2026-04-10T10:15:00Z",
+          },
+          201
+        );
+      }
+      if (url.endsWith("/shipments/shp-draft-202/documents")) return jsonResponse([]);
+      return jsonResponse({}, 404);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    renderRoute(["/shipments/shp-draft-202/edit"]);
+    expect(await screen.findByRole("heading", { name: /Edit Shipment/i })).toBeInTheDocument();
+    await waitFor(() => {
+      expect(screen.getByLabelText(/Contact Name/i).value).toBe("Alice Smith");
+    });
+
+    const docTypeSelect = screen.getByLabelText(/Supporting Document Type/i);
+    const docFileInput = screen.getByLabelText(/Supporting Document File/i);
+
+    const failFile = new File(["%PDF-1.4"], "bad-upload.pdf", { type: "application/pdf" });
+    fireEvent.change(docTypeSelect, { target: { value: "CUSTOMS" } });
+    fireEvent.change(docFileInput, { target: { files: [failFile] } });
+
+    const okFile = new File(["%PDF-1.4"], "good-customs.pdf", { type: "application/pdf" });
+    fireEvent.change(docFileInput, { target: { files: [okFile] } });
+
+    fireEvent.click(screen.getByRole("button", { name: /Get Rates/i }));
+    fireEvent.click(await screen.findByRole("radio", { name: /UPS Ground/i }));
+    fireEvent.click(screen.getByRole("button", { name: /Book & Generate Label/i }));
+
+    const reviewDialog = await screen.findByRole("dialog", { name: /Review & Submit/i });
+    expect(within(reviewDialog).getByText(/bad-upload\.pdf/i)).toBeInTheDocument();
+    fireEvent.click(within(reviewDialog).getByRole("button", { name: /Confirm & Submit/i }));
+
+    // Navigates to detail page AND shows toast naming failed file
+    expect(await screen.findByRole("heading", { name: "SHP-2026-0101" })).toBeInTheDocument();
+    expect(await screen.findByText(/bad-upload\.pdf/i)).toBeInTheDocument();
   });
 });
