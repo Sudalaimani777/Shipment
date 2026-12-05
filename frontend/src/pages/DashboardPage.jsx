@@ -153,7 +153,7 @@ export function DashboardPage() {
               <p className="text-xs font-medium uppercase tracking-wide text-slate-500">
                 In Transit
               </p>
-              <p className="mt-2 text-3xl font-semibold text-indigo-700 tabular-nums">
+              <p className="mt-2 text-3xl font-semibold text-sky-700 tabular-nums">
                 {inTransitCount}
               </p>
               <p className="mt-1 text-xs text-slate-500">
