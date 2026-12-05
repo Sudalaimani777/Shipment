@@ -62,7 +62,9 @@ export function AuthProvider({ children }) {
 
   const hasPermission = useCallback(
     (perm) => {
-      if (!user || !Array.isArray(user.permissions) || !perm) return false;
+      if (!user || !Array.isArray(user.permissions) || typeof perm !== "string" || !perm) {
+        return false;
+      }
       if (user.permissions.includes("*")) return true;
       return user.permissions.includes(perm);
     },
@@ -71,10 +73,11 @@ export function AuthProvider({ children }) {
 
   const hasAnyPermission = useCallback(
     (perms) => {
-      if (!user || !Array.isArray(user.permissions)) return false;
+      if (!user || !Array.isArray(user.permissions) || !Array.isArray(perms)) return false;
+      const validPerms = perms.filter((perm) => typeof perm === "string" && perm.length > 0);
+      if (validPerms.length === 0) return false;
       if (user.permissions.includes("*")) return true;
-      if (!Array.isArray(perms) || perms.length === 0) return false;
-      return perms.some((perm) => user.permissions.includes(perm));
+      return validPerms.some((perm) => user.permissions.includes(perm));
     },
     [user]
   );

@@ -3,14 +3,18 @@ import { useAuth } from "./AuthContext";
 
 function hasAccess({ user, hasPermission, hasAnyPermission, roles, permission, anyPermission }) {
   if (!user) return false;
-  if (roles && !roles.includes(user.role)) return false;
-  if (permission) {
+  if (roles !== undefined && roles !== null && (!Array.isArray(roles) || !roles.includes(user.role))) {
+    return false;
+  }
+  if (permission !== undefined && permission !== null) {
     const allowed = Array.isArray(permission)
-      ? permission.every((perm) => hasPermission(perm))
+      ? permission.length > 0 && permission.every((perm) => hasPermission(perm))
       : hasPermission(permission);
     if (!allowed) return false;
   }
-  if (anyPermission && !hasAnyPermission(anyPermission)) return false;
+  if (anyPermission !== undefined && anyPermission !== null && !hasAnyPermission(anyPermission)) {
+    return false;
+  }
   return true;
 }
 

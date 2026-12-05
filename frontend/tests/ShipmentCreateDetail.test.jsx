@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AppRoutes } from "../src/App";
 import { AuthProvider } from "../src/auth/AuthContext";
 import { ToastProvider } from "../src/components/ToastProvider";
+import { ShipmentCreatePage } from "../src/pages/ShipmentCreatePage";
 
 const DISPATCHER_USER = {
   id: "user-disp-1",
@@ -1050,5 +1051,38 @@ describe("ShipmentCreatePage & ShipmentDetailPage", () => {
     renderRoute(["/shipments/shp-draft-202/edit"]);
     expect(await screen.findByRole("heading", { name: /^Shipments$/i })).toBeInTheDocument();
     expect(screen.queryByRole("heading", { name: /Edit Shipment/i })).not.toBeInTheDocument();
+  });
+
+  it("hides Edit Draft, Clone, Void Shipment, and Advance Tracking for DRIVER on a draft shipment and shows Access Denied fallback when ShipmentCreatePage is rendered directly", async () => {
+    const fetchMock = vi.fn().mockImplementation((url) => {
+      if (url.endsWith("/auth/me")) return jsonResponse(DRIVER_USER);
+      if (url.endsWith("/shipments/shp-draft-202")) return jsonResponse(DRAFT_SHIPMENT_DETAIL);
+      return jsonResponse({}, 404);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    renderRoute(["/shipments/shp-draft-202"]);
+
+    expect(await screen.findByRole("heading", { name: "SHP-2026-0202" })).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: /Edit Draft/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^Clone$/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Void Shipment/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Advance Tracking/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Download PDF Label/i })).not.toBeInTheDocument();
+
+    cleanup();
+    render(
+      <MemoryRouter initialEntries={["/shipments/new"]}>
+        <ToastProvider>
+          <AuthProvider>
+            <ShipmentCreatePage />
+          </AuthProvider>
+        </ToastProvider>
+      </MemoryRouter>
+    );
+
+    expect(await screen.findByRole("heading", { name: /Access Denied/i })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: /Back to Shipments/i })).toBeInTheDocument();
+    expect(fetchMock).not.toHaveBeenCalledWith(expect.stringContaining("/warehouses"), expect.anything());
   });
 });

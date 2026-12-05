@@ -368,6 +368,7 @@ describe("ShipmentListPage (/shipments)", () => {
     renderShipmentsRoute(["/shipments"]);
 
     expect(await screen.findByText("SHP-2026-0001")).toBeInTheDocument();
+    expect(within(screen.getByRole("main")).getByRole("link", { name: /\+ New Shipment/i })).toBeInTheDocument();
 
     const row1 = screen.getByText("SHP-2026-0001").closest("tr");
     fireEvent.click(within(row1).getByRole("button", { name: /^Clone$/i }));

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useId, useState } from "react";
 import { apiFetch } from "../api/client";
 import { useAuth } from "../auth/AuthContext";
 import { CarrierBadge } from "../components/CarrierBadge";
@@ -845,6 +845,8 @@ function UsersTab({
   onRefresh,
 }) {
   const { showToast } = useToast();
+  const rolesHeadingId = useId();
+  const usersHeadingId = useId();
   const [formOpen, setFormOpen] = useState(false);
   const [form, setForm] = useState(EMPTY_USER_FORM);
   const [saving, setSaving] = useState(false);
@@ -1003,54 +1005,58 @@ function UsersTab({
       {canReadRoles && (
         <div className="space-y-2">
           <div>
-            <h3 className="text-sm font-semibold text-slate-900">Roles &amp; Permissions</h3>
+            <h3 id={rolesHeadingId} className="text-sm font-semibold text-slate-900">
+              Roles &amp; Permissions
+            </h3>
             <p className="text-xs text-slate-500">
               Canonical RBAC roles and granted permission scopes.
             </p>
           </div>
           <div className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-2xs">
-            <table aria-label="Roles & Permissions" className="min-w-full divide-y divide-slate-200 text-sm">
-              <thead className="bg-slate-50 text-left text-xs font-semibold uppercase tracking-wide text-slate-500">
-                <tr>
-                  <th className="px-4 py-3">Role</th>
-                  <th className="px-4 py-3">Name</th>
-                  <th className="px-4 py-3">Permissions</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100">
-                {roles.map((roleItem) => (
-                  <tr key={roleItem.id || roleItem.code} className="hover:bg-slate-50/70">
-                    <td className="whitespace-nowrap px-4 py-3">
-                      <span className="inline-flex items-center rounded-md bg-indigo-50 px-2 py-0.5 text-xs font-semibold text-indigo-700 ring-1 ring-inset ring-indigo-200">
-                        {roleItem.code}
-                      </span>
-                    </td>
-                    <td className="whitespace-nowrap px-4 py-3 font-medium text-slate-900">
-                      {roleItem.name}
-                    </td>
-                    <td className="px-4 py-3">
-                      <div className="flex flex-wrap gap-1.5">
-                        {(roleItem.permissions || []).map((perm) => (
-                          <span
-                            key={perm}
-                            className="inline-flex items-center rounded-md bg-slate-100 px-2 py-0.5 font-mono text-xs text-slate-700 ring-1 ring-inset ring-slate-200"
-                          >
-                            {perm}
-                          </span>
-                        ))}
-                      </div>
-                    </td>
-                  </tr>
-                ))}
-                {roles.length === 0 && (
+            <div className="overflow-x-auto" tabIndex={0} role="region" aria-labelledby={rolesHeadingId}>
+              <table aria-label="Roles & Permissions" className="min-w-full divide-y divide-slate-200 text-sm">
+                <thead className="bg-slate-50 text-left text-xs font-semibold uppercase tracking-wide text-slate-500">
                   <tr>
-                    <td colSpan={3} className="px-4 py-6 text-center text-slate-500">
-                      No roles configured.
-                    </td>
+                    <th scope="col" className="px-4 py-3">Role</th>
+                    <th scope="col" className="px-4 py-3">Name</th>
+                    <th scope="col" className="px-4 py-3">Permissions</th>
                   </tr>
-                )}
-              </tbody>
-            </table>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {roles.map((roleItem) => (
+                    <tr key={roleItem.id || roleItem.code} className="hover:bg-slate-50/70">
+                      <td className="whitespace-nowrap px-4 py-3">
+                        <span className="inline-flex items-center rounded-md bg-indigo-50 px-2 py-0.5 text-xs font-semibold text-indigo-700 ring-1 ring-inset ring-indigo-200">
+                          {roleItem.code}
+                        </span>
+                      </td>
+                      <td className="whitespace-nowrap px-4 py-3 font-medium text-slate-900">
+                        {roleItem.name}
+                      </td>
+                      <td className="px-4 py-3">
+                        <div className="flex flex-wrap gap-1.5">
+                          {(roleItem.permissions || []).map((perm) => (
+                            <span
+                              key={perm}
+                              className="inline-flex items-center rounded-md bg-slate-100 px-2 py-0.5 font-mono text-xs text-slate-700 ring-1 ring-inset ring-slate-200"
+                            >
+                              {perm}
+                            </span>
+                          ))}
+                        </div>
+                      </td>
+                    </tr>
+                  ))}
+                  {roles.length === 0 && (
+                    <tr>
+                      <td colSpan={3} className="px-4 py-6 text-center text-slate-500">
+                        No roles configured.
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
           </div>
         </div>
       )}
@@ -1058,94 +1064,98 @@ function UsersTab({
       {canReadUsers && (
         <div className="space-y-2">
           <div>
-            <h3 className="text-sm font-semibold text-slate-900">Portal Users</h3>
+            <h3 id={usersHeadingId} className="text-sm font-semibold text-slate-900">
+              Portal Users
+            </h3>
             <p className="text-xs text-slate-500">
               Assigned user accounts and active status.
             </p>
           </div>
           <div className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-2xs">
-            <table aria-label="Users" className="min-w-full divide-y divide-slate-200 text-sm">
-              <thead className="bg-slate-50 text-left text-xs font-semibold uppercase tracking-wide text-slate-500">
-                <tr>
-                  <th className="px-4 py-3">User</th>
-                  <th className="px-4 py-3">Email</th>
-                  <th className="px-4 py-3">Role</th>
-                  <th className="px-4 py-3">Status</th>
-                  {isAdmin && <th className="px-4 py-3 text-right">Actions</th>}
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100">
-                {users.map((account) => {
-                  const isSelf = account.id === currentUserId;
-                  return (
-                    <tr key={account.id} className="hover:bg-slate-50/70">
-                      <td className="px-4 py-3 font-medium text-slate-900">
-                        {account.full_name}
-                        {isSelf && (
-                          <span className="ml-2 text-xs font-normal text-slate-400">(You)</span>
-                        )}
-                      </td>
-                      <td className="px-4 py-3 text-slate-600">{account.email}</td>
-                      <td className="px-4 py-3">
-                        {isAdmin ? (
-                          <select
-                            aria-label={`Role for ${account.email}`}
-                            value={account.role}
-                            disabled={isSelf}
-                            onChange={(e) =>
-                              handleUpdateUser(
-                                account.id,
-                                { role: e.target.value },
-                                "User role updated"
-                              )
-                            }
-                            className="rounded-md border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-800 disabled:bg-slate-100 disabled:text-slate-500"
-                          >
-                            {roleOptions.map((roleCode) => (
-                              <option key={roleCode} value={roleCode}>
-                                {roleCode}
-                              </option>
-                            ))}
-                          </select>
-                        ) : (
-                          <span className="inline-flex items-center rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-semibold text-slate-700 ring-1 ring-inset ring-slate-200">
-                            {account.role}
-                          </span>
-                        )}
-                      </td>
-                      <td className="px-4 py-3">
-                        <ActivePill active={account.is_active} />
-                      </td>
-                      {isAdmin && (
-                        <td className="px-4 py-3 text-right">
-                          <button
-                            type="button"
-                            disabled={isSelf}
-                            onClick={() =>
-                              handleUpdateUser(
-                                account.id,
-                                { is_active: !account.is_active },
-                                account.is_active ? "User deactivated" : "User activated"
-                              )
-                            }
-                            className="rounded-md border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50"
-                          >
-                            {account.is_active ? "Deactivate" : "Activate"}
-                          </button>
-                        </td>
-                      )}
-                    </tr>
-                  );
-                })}
-                {users.length === 0 && (
+            <div className="overflow-x-auto" tabIndex={0} role="region" aria-labelledby={usersHeadingId}>
+              <table aria-label="Users" className="min-w-full divide-y divide-slate-200 text-sm">
+                <thead className="bg-slate-50 text-left text-xs font-semibold uppercase tracking-wide text-slate-500">
                   <tr>
-                    <td colSpan={isAdmin ? 5 : 4} className="px-4 py-8 text-center text-slate-500">
-                      No users found.
-                    </td>
+                    <th scope="col" className="px-4 py-3">User</th>
+                    <th scope="col" className="px-4 py-3">Email</th>
+                    <th scope="col" className="px-4 py-3">Role</th>
+                    <th scope="col" className="px-4 py-3">Status</th>
+                    {isAdmin && <th scope="col" className="px-4 py-3 text-right">Actions</th>}
                   </tr>
-                )}
-              </tbody>
-            </table>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {users.map((account) => {
+                    const isSelf = account.id === currentUserId;
+                    return (
+                      <tr key={account.id} className="hover:bg-slate-50/70">
+                        <td className="px-4 py-3 font-medium text-slate-900">
+                          {account.full_name}
+                          {isSelf && (
+                            <span className="ml-2 text-xs font-normal text-slate-400">(You)</span>
+                          )}
+                        </td>
+                        <td className="px-4 py-3 text-slate-600">{account.email}</td>
+                        <td className="px-4 py-3">
+                          {isAdmin ? (
+                            <select
+                              aria-label={`Role for ${account.email}`}
+                              value={account.role}
+                              disabled={isSelf}
+                              onChange={(e) =>
+                                handleUpdateUser(
+                                  account.id,
+                                  { role: e.target.value },
+                                  "User role updated"
+                                )
+                              }
+                              className="rounded-md border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-800 disabled:bg-slate-100 disabled:text-slate-500"
+                            >
+                              {roleOptions.map((roleCode) => (
+                                <option key={roleCode} value={roleCode}>
+                                  {roleCode}
+                                </option>
+                              ))}
+                            </select>
+                          ) : (
+                            <span className="inline-flex items-center rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-semibold text-slate-700 ring-1 ring-inset ring-slate-200">
+                              {account.role}
+                            </span>
+                          )}
+                        </td>
+                        <td className="px-4 py-3">
+                          <ActivePill active={account.is_active} />
+                        </td>
+                        {isAdmin && (
+                          <td className="px-4 py-3 text-right">
+                            <button
+                              type="button"
+                              disabled={isSelf}
+                              onClick={() =>
+                                handleUpdateUser(
+                                  account.id,
+                                  { is_active: !account.is_active },
+                                  account.is_active ? "User deactivated" : "User activated"
+                                )
+                              }
+                              className="rounded-md border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50"
+                            >
+                              {account.is_active ? "Deactivate" : "Activate"}
+                            </button>
+                          </td>
+                        )}
+                      </tr>
+                    );
+                  })}
+                  {users.length === 0 && (
+                    <tr>
+                      <td colSpan={isAdmin ? 5 : 4} className="px-4 py-8 text-center text-slate-500">
+                        No users found.
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
           </div>
         </div>
       )}

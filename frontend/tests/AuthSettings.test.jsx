@@ -521,20 +521,46 @@ describe("Auth, Navigation, Role Guards & Settings", () => {
         <div>
           <span data-testid="can-status">{String(hasPermission("shipments:status"))}</span>
           <span data-testid="can-write">{String(hasPermission("shipments:write"))}</span>
+          <span data-testid="can-empty-perm">{String(hasPermission(""))}</span>
           <span data-testid="can-any">
             {String(hasAnyPermission(["shipments:status", "shipments:write"]))}
           </span>
+          <span data-testid="can-any-empty">{String(hasAnyPermission([]))}</span>
           <RequireAuth permission="shipments:write" fallback={<span>Write Denied</span>}>
             <span>Write Allowed</span>
           </RequireAuth>
           <RoleGuard anyPermission={["shipments:status", "shipments:write"]} fallback={<span>Status Denied</span>}>
             <span>Status Allowed</span>
           </RoleGuard>
+          <RoleGuard roles={["DRIVER"]} fallback={<span>Driver Role Denied</span>}>
+            <span>Driver Role Allowed</span>
+          </RoleGuard>
+          <RoleGuard roles={["ADMIN", "MANAGER"]} fallback={<span>Admin Role Denied</span>}>
+            <span>Admin Role Allowed</span>
+          </RoleGuard>
+          <RoleGuard
+            permission={["shipments:read", "shipments:status"]}
+            fallback={<span>Multi Perm Denied</span>}
+          >
+            <span>Multi Perm Allowed</span>
+          </RoleGuard>
+          <RoleGuard
+            permission={["shipments:read", "shipments:write"]}
+            fallback={<span>Multi Write Denied</span>}
+          >
+            <span>Multi Write Allowed</span>
+          </RoleGuard>
+          <RoleGuard permission={[]} fallback={<span>Empty Perm Denied</span>}>
+            <span>Empty Perm Allowed</span>
+          </RoleGuard>
+          <RoleGuard anyPermission={[]} fallback={<span>Empty Any Denied</span>}>
+            <span>Empty Any Allowed</span>
+          </RoleGuard>
         </div>
       );
     }
 
-    render(
+    const { unmount } = render(
       <MemoryRouter initialEntries={["/probe"]}>
         <AuthProvider>
           <PermissionProbe />
@@ -545,9 +571,60 @@ describe("Auth, Navigation, Role Guards & Settings", () => {
     expect(await screen.findByText("Status Allowed")).toBeInTheDocument();
     expect(screen.getByTestId("can-status")).toHaveTextContent("true");
     expect(screen.getByTestId("can-write")).toHaveTextContent("false");
+    expect(screen.getByTestId("can-empty-perm")).toHaveTextContent("false");
     expect(screen.getByTestId("can-any")).toHaveTextContent("true");
+    expect(screen.getByTestId("can-any-empty")).toHaveTextContent("false");
     expect(screen.getByText("Write Denied")).toBeInTheDocument();
     expect(screen.queryByText("Write Allowed")).not.toBeInTheDocument();
+    expect(screen.getByText("Driver Role Allowed")).toBeInTheDocument();
+    expect(screen.getByText("Admin Role Denied")).toBeInTheDocument();
+    expect(screen.getByText("Multi Perm Allowed")).toBeInTheDocument();
+    expect(screen.getByText("Multi Write Denied")).toBeInTheDocument();
+
+    unmount();
+    localStorage.setItem("sp_token", "admin-token");
+    global.fetch = vi.fn().mockImplementation((url) => {
+      if (url.endsWith("/auth/me")) return jsonResponse(ADMIN_USER);
+      return jsonResponse({}, 404);
+    });
+
+    render(
+      <MemoryRouter initialEntries={["/probe"]}>
+        <AuthProvider>
+          <PermissionProbe />
+        </AuthProvider>
+      </MemoryRouter>
+    );
+
+    expect(await screen.findByText("Write Allowed")).toBeInTheDocument();
+    expect(screen.getByTestId("can-write")).toHaveTextContent("true");
+    expect(screen.getByTestId("can-any-empty")).toHaveTextContent("false");
+    expect(screen.getByText("Multi Write Allowed")).toBeInTheDocument();
+    expect(screen.getByText("Empty Perm Denied")).toBeInTheDocument();
+    expect(screen.queryByText("Empty Perm Allowed")).not.toBeInTheDocument();
+    expect(screen.getByText("Empty Any Denied")).toBeInTheDocument();
+    expect(screen.queryByText("Empty Any Allowed")).not.toBeInTheDocument();
+  });
+
+  it("hides Users & Roles tab and + New Shipment for DRIVER on /settings", async () => {
+    localStorage.setItem("sp_token", "driver-token");
+    const fetchMock = vi.fn().mockImplementation((url) => {
+      if (url.endsWith("/auth/me")) return jsonResponse(DRIVER_USER);
+      if (url.endsWith("/warehouses")) return jsonResponse(SAMPLE_WAREHOUSES);
+      if (url.endsWith("/parcel-presets")) return jsonResponse(SAMPLE_PRESETS);
+      if (url.endsWith("/carriers")) return jsonResponse(SAMPLE_CARRIERS);
+      return jsonResponse({}, 404);
+    });
+    global.fetch = fetchMock;
+
+    renderWithProviders(["/settings"]);
+
+    expect(await screen.findByText("Main Fulfillment Center")).toBeInTheDocument();
+    expect(screen.getByText(/Read-only access \(DRIVER\)/i)).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: /\+ New Shipment/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole("tab", { name: /Users & Roles/i })).not.toBeInTheDocument();
+    expect(fetchMock).not.toHaveBeenCalledWith(expect.stringContaining("/users"), expect.anything());
+    expect(fetchMock).not.toHaveBeenCalledWith(expect.stringContaining("/roles"), expect.anything());
   });
 
   it("renders StatusBadge, CarrierBadge, ConfirmDialog, ToastProvider, and RoleGuard", () => {
