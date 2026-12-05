@@ -1,15 +1,40 @@
 from decimal import Decimal
 import bcrypt
 from sqlalchemy.orm import Session
-from app.auth.models import User
+from app.auth.models import Role, User
 from app.carriers.models import CarrierConfig
 from app.core.database import SessionLocal
 from app.warehouses.models import ParcelPreset, Warehouse
 
+DEFAULT_ROLES: tuple[tuple[str, str, list[str]], ...] = (
+    ("ADMIN", "Administrator", ["*"]),
+    (
+        "MANAGER",
+        "Operations Manager",
+        [
+            "shipments:read",
+            "shipments:write",
+            "shipments:delete",
+            "documents:write",
+            "users:read",
+            "roles:read",
+        ],
+    ),
+    (
+        "DISPATCHER",
+        "Dispatcher",
+        ["shipments:read", "shipments:write", "documents:write"],
+    ),
+    ("DRIVER", "Driver", ["shipments:read", "shipments:status"]),
+    ("VIEWER", "Viewer", ["shipments:read"]),
+)
+
 _DEFAULT_USERS = (
-    ("admin@shipmentportal.local", "Portal Admin", "admin", "Admin@123"),
-    ("operator@shipmentportal.local", "Dispatch Operator", "operator", "Operator@123"),
-    ("viewer@shipmentportal.local", "Audit Viewer", "viewer", "Viewer@123"),
+    ("admin@shipmentportal.local", "Portal Admin", "ADMIN", "Admin@123"),
+    ("manager@shipmentportal.local", "Operations Manager", "MANAGER", "Manager@123"),
+    ("dispatcher@shipmentportal.local", "Dispatcher", "DISPATCHER", "Dispatcher@123"),
+    ("driver@shipmentportal.local", "Driver", "DRIVER", "Driver@123"),
+    ("viewer@shipmentportal.local", "Audit Viewer", "VIEWER", "Viewer@123"),
 )
 
 _DEFAULT_PRESETS = (
@@ -30,7 +55,12 @@ def _hash_password(plain_password: str) -> str:
 
 
 def seed_defaults(db: Session) -> None:
-    """Seed default users, warehouse, parcel presets, and carrier configs idempotently."""
+    """Seed default roles, users, warehouse, parcel presets, and carrier configs idempotently."""
+    for code, name, permissions in DEFAULT_ROLES:
+        if db.query(Role).filter_by(code=code).first() is None:
+            db.add(Role(code=code, name=name, permissions=list(permissions)))
+    db.flush()
+
     for email, full_name, role, password in _DEFAULT_USERS:
         if db.query(User).filter_by(email=email).first() is None:
             db.add(
