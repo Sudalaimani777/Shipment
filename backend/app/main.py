@@ -9,6 +9,7 @@ from app.carriers.router import carriers_router
 from app.core.config import get_settings
 from app.core.database import SessionLocal, engine
 from app.core.errors import register_exception_handlers
+from app.documents.router import documents_router
 from app.seed import seed_defaults
 from app.shipments.router import shipments_router
 from app.warehouses.router import warehouses_router
@@ -48,6 +49,7 @@ def create_app() -> FastAPI:
     app.include_router(warehouses_router, prefix="/api/v1")
     app.include_router(carriers_router, prefix="/api/v1")
     app.include_router(shipments_router, prefix="/api/v1")
+    app.include_router(documents_router, prefix="/api/v1")
 
     @app.get("/api/v1/health")
     def health():

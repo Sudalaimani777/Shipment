@@ -3,6 +3,7 @@ import csv
 import io
 import secrets
 from datetime import datetime, timedelta
+from pathlib import Path
 from typing import Any
 from uuid import UUID
 from sqlalchemy.exc import IntegrityError
@@ -11,8 +12,10 @@ from app.carriers.base import ParcelInfo
 from app.carriers.mocks import get_carrier_provider
 from app.carriers.models import CarrierConfig
 from app.carriers.repository import CarrierRepository
+from app.core.config import get_settings
 from app.core.database import utcnow
 from app.core.errors import AppError
+from app.documents.storage import remove_shipment_dir
 from app.labels.pdf import render_label_pdf
 from app.shipments.models import Shipment, ShipmentEvent
 from app.shipments.repository import ShipmentRepository
@@ -543,9 +546,10 @@ class ShipmentService:
         return self._save_shipment(shipment)
 
     def delete_shipment(self, shipment_id: UUID) -> None:
-        """Delete a shipment and its cascaded events or raise 404 when missing."""
+        """Delete a shipment and its cascaded events/documents or raise 404 when missing."""
         shipment = self._require_shipment(shipment_id, with_events=False)
         self.shipment_repo.delete(shipment)
+        remove_shipment_dir(shipment_id, Path(get_settings().upload_dir))
 
     def void_shipment(self, shipment_id: UUID, actor: User) -> Shipment:
         """Void a draft or pre-pickup booked shipment and mark it cancelled."""

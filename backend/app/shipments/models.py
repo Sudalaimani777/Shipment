@@ -1,10 +1,14 @@
 import uuid
 from datetime import date, datetime
 from decimal import Decimal, ROUND_HALF_UP
+from typing import TYPE_CHECKING
 from sqlalchemy import CheckConstraint, Date, DateTime, ForeignKey, Integer, JSON, Numeric, String, Text, Uuid
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from app.core.database import Base, utcnow
+
+if TYPE_CHECKING:
+    from app.documents.models import ShipmentDocument
 
 JSONType = JSON().with_variant(JSONB(), "postgresql")
 
@@ -108,6 +112,11 @@ class Shipment(Base):
         cascade="all, delete-orphan",
         order_by="ShipmentEvent.occurred_at.asc()",
     )
+    documents: Mapped[list["ShipmentDocument"]] = relationship(
+        back_populates="shipment",
+        cascade="all, delete-orphan",
+        order_by="ShipmentDocument.created_at.asc()",
+    )
 
     def recompute(self) -> None:
         """Recalculate volumetric weight, charge subtotal, and total charges."""
@@ -165,3 +174,6 @@ class ShipmentEvent(Base):
     )
 
     shipment: Mapped[Shipment] = relationship(back_populates="events")
+
+
+import app.documents.models  # noqa: E402, F401

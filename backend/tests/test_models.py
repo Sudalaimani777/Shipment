@@ -13,6 +13,7 @@ from app.auth.models import Role, User
 from app.carriers.models import CarrierConfig
 from app.core.config import get_settings
 from app.core.database import Base
+from app.documents.models import ShipmentDocument
 from app.seed import seed_defaults
 from app.shipments.models import Shipment, ShipmentEvent
 from app.warehouses.models import ParcelPreset, Warehouse
@@ -140,6 +141,7 @@ def test_alembic_upgrade_creates_all_seven_tables(tmp_path):
         "carrier_configs",
         "shipments",
         "shipment_events",
+        "shipment_documents",
     }
     assert expected_tables.issubset(table_names)
 
@@ -169,6 +171,7 @@ def test_alembic_upgrade_handles_percent_encoded_database_url(tmp_path, monkeypa
             "carrier_configs",
             "shipments",
             "shipment_events",
+            "shipment_documents",
         }.issubset(table_names)
 
         # Also verify offline SQL generation with percent-encoded PostgreSQL credentials (%40, %21, %25)
@@ -183,6 +186,7 @@ def test_alembic_upgrade_handles_percent_encoded_database_url(tmp_path, monkeypa
         captured = capsys.readouterr()
         assert "CREATE TABLE shipments" in captured.out
         assert "CREATE TABLE roles" in captured.out
+        assert "CREATE TABLE shipment_documents" in captured.out
     finally:
         get_settings.cache_clear()
 
@@ -544,5 +548,91 @@ def test_alembic_0003_adds_shipment_columns_and_constraints(tmp_path):
         inspector = inspect(engine)
         cols_reup = {c["name"] for c in inspector.get_columns("shipments")}
         assert expected_new_cols.issubset(cols_reup)
+    finally:
+        engine.dispose()
+
+
+def test_shipment_document_cascade_delete_and_size_constraint(db_session):
+    import pytest
+
+    seed_defaults(db_session)
+    admin = db_session.query(User).filter_by(role="ADMIN").one()
+    warehouse = db_session.query(Warehouse).filter_by(is_default=True).one()
+
+    shipment = _make_shipment(admin.id, warehouse.id)
+    shipment.documents.append(
+        ShipmentDocument(
+            document_type="BOL",
+            file_name="bol.pdf",
+            content_type="application/pdf",
+            size_bytes=512,
+            storage_path=f"{uuid.uuid4()}/bol.pdf",
+            uploaded_by=admin.id,
+        )
+    )
+    db_session.add(shipment)
+    db_session.commit()
+
+    assert db_session.query(ShipmentDocument).count() == 1
+
+    bad_doc = ShipmentDocument(
+        shipment_id=shipment.id,
+        document_type="OTHER",
+        file_name="empty.pdf",
+        content_type="application/pdf",
+        size_bytes=0,
+        storage_path=f"{shipment.id}/empty.pdf",
+        uploaded_by=admin.id,
+    )
+    db_session.add(bad_doc)
+    with pytest.raises(IntegrityError):
+        db_session.commit()
+    db_session.rollback()
+
+    loaded = db_session.query(Shipment).filter_by(id=shipment.id).one()
+    db_session.delete(loaded)
+    db_session.commit()
+    assert db_session.query(ShipmentDocument).count() == 0
+
+
+def test_alembic_0004_creates_shipment_documents_and_supports_downgrade(tmp_path):
+    db_file = tmp_path / "alembic_0004_cycle.db"
+    db_url = f"sqlite:///{db_file.as_posix()}"
+
+    cfg = Config(str(BACKEND_ROOT / "alembic.ini"))
+    cfg.set_main_option("script_location", str(BACKEND_ROOT / "alembic"))
+    cfg.set_main_option("sqlalchemy.url", db_url)
+
+    command.upgrade(cfg, "0003_shipment_enhancements")
+    engine = create_engine(db_url)
+    try:
+        assert "shipment_documents" not in inspect(engine).get_table_names()
+
+        command.upgrade(cfg, "head")
+        inspector = inspect(engine)
+        assert "shipment_documents" in inspector.get_table_names()
+        cols = {c["name"] for c in inspector.get_columns("shipment_documents")}
+        assert {
+            "id",
+            "shipment_id",
+            "document_type",
+            "file_name",
+            "content_type",
+            "size_bytes",
+            "storage_path",
+            "uploaded_by",
+            "created_at",
+        }.issubset(cols)
+        checks = {ck["name"] for ck in inspector.get_check_constraints("shipment_documents")}
+        assert "ck_shipment_documents_size_positive" in checks
+        fks = inspector.get_foreign_keys("shipment_documents")
+        assert any(fk["referred_table"] == "shipments" for fk in fks)
+        assert any(fk["referred_table"] == "users" for fk in fks)
+
+        command.downgrade(cfg, "0003_shipment_enhancements")
+        assert "shipment_documents" not in inspect(engine).get_table_names()
+
+        command.upgrade(cfg, "head")
+        assert "shipment_documents" in inspect(engine).get_table_names()
     finally:
         engine.dispose()

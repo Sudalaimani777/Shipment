@@ -15,6 +15,7 @@ from app.seed import seed_defaults
 import app.warehouses.models  # noqa: F401
 import app.carriers.models  # noqa: F401
 import app.shipments.models  # noqa: F401
+import app.documents.models  # noqa: F401
 
 _PLACEHOLDER_MARKERS = ("YOUR_POSTGRES_PASSWORD", "REPLACE_WITH")
 BACKEND_ROOT = Path(__file__).resolve().parents[1]
@@ -93,6 +94,17 @@ def db_session(test_engine):
             else:
                 for table in reversed(Base.metadata.sorted_tables):
                     conn.execute(text(f'DELETE FROM "{table.name}"'))
+
+
+@pytest.fixture(autouse=True)
+def upload_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """Provide an isolated temporary upload directory for each test."""
+    target = tmp_path / "uploads"
+    target.mkdir(parents=True, exist_ok=True)
+    monkeypatch.setenv("UPLOAD_DIR", str(target))
+    get_settings.cache_clear()
+    yield target
+    get_settings.cache_clear()
 
 
 @pytest.fixture()
