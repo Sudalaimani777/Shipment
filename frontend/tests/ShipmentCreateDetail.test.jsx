@@ -5,11 +5,21 @@ import { AppRoutes } from "../src/App";
 import { AuthProvider } from "../src/auth/AuthContext";
 import { ToastProvider } from "../src/components/ToastProvider";
 
-const OPERATOR_USER = {
-  id: "user-op-1",
-  email: "operator@shipmentportal.local",
-  full_name: "Dispatch Operator",
-  role: "operator",
+const DISPATCHER_USER = {
+  id: "user-disp-1",
+  email: "dispatcher@shipmentportal.local",
+  full_name: "Dispatcher",
+  role: "DISPATCHER",
+  permissions: ["shipments:read", "shipments:write", "documents:write"],
+  is_active: true,
+};
+
+const DRIVER_USER = {
+  id: "user-driver-1",
+  email: "driver@shipmentportal.local",
+  full_name: "Driver",
+  role: "DRIVER",
+  permissions: ["shipments:read", "shipments:status"],
   is_active: true,
 };
 
@@ -17,7 +27,8 @@ const VIEWER_USER = {
   id: "user-viewer-1",
   email: "viewer@shipmentportal.local",
   full_name: "Audit Viewer",
-  role: "viewer",
+  role: "VIEWER",
+  permissions: ["shipments:read"],
   is_active: true,
 };
 
@@ -288,7 +299,7 @@ describe("ShipmentCreatePage & ShipmentDetailPage", () => {
 
   it("auto-selects default warehouse, auto-fills parcel preset dimensions, calls POST /shipments/rates, and renders sorted rate cards", async () => {
     const fetchMock = vi.fn().mockImplementation((url, init) => {
-      if (url.endsWith("/auth/me")) return jsonResponse(OPERATOR_USER);
+      if (url.endsWith("/auth/me")) return jsonResponse(DISPATCHER_USER);
       if (url.includes("/warehouses")) return jsonResponse(SAMPLE_WAREHOUSES);
       if (url.includes("/parcel-presets")) return jsonResponse(SAMPLE_PRESETS);
       if (url.includes("/recipient-addresses")) return jsonResponse(SAMPLE_RECIPIENTS);
@@ -356,7 +367,7 @@ describe("ShipmentCreatePage & ShipmentDetailPage", () => {
 
   it("validates selected rate before booking and calls POST /shipments with book_now: true when rate selected", async () => {
     const fetchMock = vi.fn().mockImplementation((url, init) => {
-      if (url.endsWith("/auth/me")) return jsonResponse(OPERATOR_USER);
+      if (url.endsWith("/auth/me")) return jsonResponse(DISPATCHER_USER);
       if (url.includes("/warehouses")) return jsonResponse(SAMPLE_WAREHOUSES);
       if (url.includes("/parcel-presets")) return jsonResponse(SAMPLE_PRESETS);
       if (url.includes("/recipient-addresses")) return jsonResponse(SAMPLE_RECIPIENTS);
@@ -423,7 +434,7 @@ describe("ShipmentCreatePage & ShipmentDetailPage", () => {
 
   it("supports saved recipient address picker and Save as Draft flow, plus editing and booking an existing draft", async () => {
     const fetchMock = vi.fn().mockImplementation((url, init) => {
-      if (url.endsWith("/auth/me")) return jsonResponse(OPERATOR_USER);
+      if (url.endsWith("/auth/me")) return jsonResponse(DISPATCHER_USER);
       if (url.includes("/warehouses")) return jsonResponse(SAMPLE_WAREHOUSES);
       if (url.includes("/parcel-presets")) return jsonResponse(SAMPLE_PRESETS);
       if (url.includes("/recipient-addresses")) return jsonResponse(SAMPLE_RECIPIENTS);
@@ -506,11 +517,11 @@ describe("ShipmentCreatePage & ShipmentDetailPage", () => {
     });
   });
 
-  it("renders ShipmentDetailPage timeline & operator actions, handles ConfirmDialog void, advance-tracking, simulate exception, and PDF download", async () => {
+  it("renders ShipmentDetailPage timeline & dispatcher actions, handles ConfirmDialog void, advance-tracking, simulate exception, and PDF download", async () => {
     let currentShipment = structuredClone(BOOKED_SHIPMENT_DETAIL);
 
     const fetchMock = vi.fn().mockImplementation((url, init) => {
-      if (url.endsWith("/auth/me")) return jsonResponse(OPERATOR_USER);
+      if (url.endsWith("/auth/me")) return jsonResponse(DISPATCHER_USER);
       if (url.endsWith("/shipments/shp-101") && (!init?.method || init.method === "GET")) {
         return jsonResponse(currentShipment);
       }
@@ -598,7 +609,7 @@ describe("ShipmentCreatePage & ShipmentDetailPage", () => {
     expect(screen.getByText("Shipping label created. Tracking #1Z999AA10123456784")).toBeInTheDocument();
     expect(screen.getByText("Austin, TX")).toBeInTheDocument();
 
-    // Buttons visible for operator on label_created (Simulate Exception hidden until in_transit/out_for_delivery)
+    // Buttons visible for dispatcher on label_created (Simulate Exception hidden until in_transit/out_for_delivery)
     expect(screen.getByRole("button", { name: /Download PDF Label/i })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /Void Shipment/i })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /Advance Tracking/i })).toBeInTheDocument();
@@ -680,7 +691,7 @@ describe("ShipmentCreatePage & ShipmentDetailPage", () => {
 
   it("supports searching saved addresses, saving draft edits via PATCH, cloning from detail page, and guarding /edit from viewers", async () => {
     const fetchMock = vi.fn().mockImplementation((url, init) => {
-      if (url.endsWith("/auth/me")) return jsonResponse(OPERATOR_USER);
+      if (url.endsWith("/auth/me")) return jsonResponse(DISPATCHER_USER);
       if (url.includes("/warehouses")) return jsonResponse(SAMPLE_WAREHOUSES);
       if (url.includes("/parcel-presets")) return jsonResponse(SAMPLE_PRESETS);
       if (url.includes("/recipient-addresses")) return jsonResponse(SAMPLE_RECIPIENTS);
@@ -781,7 +792,7 @@ describe("ShipmentCreatePage & ShipmentDetailPage", () => {
     };
 
     const fetchMock = vi.fn().mockImplementation((url, init) => {
-      if (url.endsWith("/auth/me")) return jsonResponse(OPERATOR_USER);
+      if (url.endsWith("/auth/me")) return jsonResponse(DISPATCHER_USER);
       if (url.includes("/warehouses")) return jsonResponse(SAMPLE_WAREHOUSES);
       if (url.includes("/parcel-presets")) return jsonResponse(SAMPLE_PRESETS);
       if (url.includes("/recipient-addresses")) return jsonResponse(SAMPLE_RECIPIENTS);
@@ -823,7 +834,7 @@ describe("ShipmentCreatePage & ShipmentDetailPage", () => {
 
   it("displays an error alert banner when fetching active warehouses fails", async () => {
     const fetchMock = vi.fn().mockImplementation((url) => {
-      if (url.endsWith("/auth/me")) return jsonResponse(OPERATOR_USER);
+      if (url.endsWith("/auth/me")) return jsonResponse(DISPATCHER_USER);
       if (url.includes("/warehouses")) {
         return jsonResponse(
           { error: { code: "SERVER_ERROR", message: "Warehouse service unavailable" } },
@@ -851,7 +862,7 @@ describe("ShipmentCreatePage & ShipmentDetailPage", () => {
     });
 
     const fetchMock = vi.fn().mockImplementation((url, init) => {
-      if (url.endsWith("/auth/me")) return jsonResponse(OPERATOR_USER);
+      if (url.endsWith("/auth/me")) return jsonResponse(DISPATCHER_USER);
       if (url.includes("/warehouses")) return jsonResponse(SAMPLE_WAREHOUSES);
       if (url.includes("/parcel-presets")) return jsonResponse(SAMPLE_PRESETS);
       if (url.includes("/recipient-addresses")) return jsonResponse(SAMPLE_RECIPIENTS);
@@ -900,7 +911,7 @@ describe("ShipmentCreatePage & ShipmentDetailPage", () => {
     });
 
     const fetchMock = vi.fn().mockImplementation((url, init) => {
-      if (url.endsWith("/auth/me")) return jsonResponse(OPERATOR_USER);
+      if (url.endsWith("/auth/me")) return jsonResponse(DISPATCHER_USER);
       if (url.includes("/warehouses")) return jsonResponse(SAMPLE_WAREHOUSES);
       if (url.includes("/parcel-presets")) return jsonResponse(SAMPLE_PRESETS);
       if (url.includes("/recipient-addresses")) return jsonResponse(SAMPLE_RECIPIENTS);
@@ -936,5 +947,108 @@ describe("ShipmentCreatePage & ShipmentDetailPage", () => {
     });
     expect(screen.getByRole("button", { name: /Get Rates/i })).toBeEnabled();
     expect(screen.getByRole("button", { name: /Save Draft Changes/i })).toBeEnabled();
+  });
+
+  it("shows Advance Tracking & Simulate Exception for DRIVER on ShipmentDetailPage while hiding Edit Draft, Clone, Void Shipment, and + New Shipment", async () => {
+    let currentShipment = structuredClone(BOOKED_SHIPMENT_DETAIL);
+
+    const fetchMock = vi.fn().mockImplementation((url, init) => {
+      if (url.endsWith("/auth/me")) return jsonResponse(DRIVER_USER);
+      if (url.endsWith("/shipments/shp-101") && (!init?.method || init.method === "GET")) {
+        return jsonResponse(currentShipment);
+      }
+      if (url.endsWith("/shipments/shp-101/advance-tracking") && init?.method === "POST") {
+        const body = JSON.parse(init.body);
+        if (body.force_exception) {
+          currentShipment = {
+            ...currentShipment,
+            status: "exception",
+            events: [
+              ...currentShipment.events,
+              {
+                id: "evt-driver-exc",
+                shipment_id: "shp-101",
+                category: "tracking",
+                status: "exception",
+                location: "Portland, OR",
+                description: "Weather delay reported by carrier",
+                actor_user_id: "user-driver-1",
+                occurred_at: "2026-04-11T09:00:00Z",
+              },
+            ],
+          };
+        } else {
+          currentShipment = {
+            ...currentShipment,
+            status: "in_transit",
+            events: [
+              ...currentShipment.events,
+              {
+                id: "evt-driver-3",
+                shipment_id: "shp-101",
+                category: "tracking",
+                status: "in_transit",
+                location: "Denver, CO",
+                description: "Departed regional sorting facility",
+                actor_user_id: "user-driver-1",
+                occurred_at: "2026-04-11T06:00:00Z",
+              },
+            ],
+          };
+        }
+        return jsonResponse(currentShipment);
+      }
+      return jsonResponse({}, 404);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    renderRoute(["/shipments/shp-101"]);
+
+    expect(await screen.findByRole("heading", { name: "SHP-2026-0101" })).toBeInTheDocument();
+
+    // DRIVER sees Advance Tracking & Download PDF Label, but NOT + New Shipment, Edit Draft, Clone, or Void Shipment
+    expect(screen.getByRole("button", { name: /Download PDF Label/i })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Advance Tracking/i })).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: /\+ New Shipment/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: /Edit Draft/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^Clone$/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Void Shipment/i })).not.toBeInTheDocument();
+
+    // Advance tracking -> transitions to in_transit and shows Simulate Exception for DRIVER
+    fireEvent.click(screen.getByRole("button", { name: /Advance Tracking/i }));
+    expect(await screen.findByText("Departed regional sorting facility")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Simulate Exception/i })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: /Simulate Exception/i }));
+    expect(await screen.findByText("Weather delay reported by carrier")).toBeInTheDocument();
+  });
+
+  it("redirects DRIVER away from /shipments/new and /shipments/:id/edit to /shipments", async () => {
+    const fetchMock = vi.fn().mockImplementation((url) => {
+      if (url.endsWith("/auth/me")) return jsonResponse(DRIVER_USER);
+      if (url.includes("/warehouses")) return jsonResponse(SAMPLE_WAREHOUSES);
+      if (url.includes("/carriers")) return jsonResponse([]);
+      if (url.includes("/shipments")) {
+        return jsonResponse({
+          items: [],
+          total: 0,
+          page: 1,
+          page_size: 20,
+          counts_by_status: {},
+        });
+      }
+      return jsonResponse({}, 404);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    renderRoute(["/shipments/new"]);
+
+    expect(await screen.findByRole("heading", { name: /^Shipments$/i })).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: /Create Shipment/i })).not.toBeInTheDocument();
+
+    cleanup();
+    renderRoute(["/shipments/shp-draft-202/edit"]);
+    expect(await screen.findByRole("heading", { name: /^Shipments$/i })).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: /Edit Shipment/i })).not.toBeInTheDocument();
   });
 });

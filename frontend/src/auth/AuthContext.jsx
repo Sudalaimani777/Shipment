@@ -60,15 +60,36 @@ export function AuthProvider({ children }) {
     setUser(null);
   }, []);
 
+  const hasPermission = useCallback(
+    (perm) => {
+      if (!user || !Array.isArray(user.permissions) || !perm) return false;
+      if (user.permissions.includes("*")) return true;
+      return user.permissions.includes(perm);
+    },
+    [user]
+  );
+
+  const hasAnyPermission = useCallback(
+    (perms) => {
+      if (!user || !Array.isArray(user.permissions)) return false;
+      if (user.permissions.includes("*")) return true;
+      if (!Array.isArray(perms) || perms.length === 0) return false;
+      return perms.some((perm) => user.permissions.includes(perm));
+    },
+    [user]
+  );
+
   const value = useMemo(
     () => ({
       user,
       loading,
       login,
       logout,
+      hasPermission,
+      hasAnyPermission,
       isAuthenticated: Boolean(user),
     }),
-    [user, loading, login, logout]
+    [user, loading, login, logout, hasPermission, hasAnyPermission]
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

@@ -312,7 +312,7 @@ export function ShipmentListPage() {
             {exporting ? "Exporting..." : "Export CSV"}
           </button>
 
-          <RoleGuard roles={["admin", "operator"]}>
+          <RoleGuard permission="shipments:write">
             <Link
               to="/shipments/new"
               className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white shadow-2xs hover:bg-indigo-700"
@@ -666,7 +666,7 @@ export function ShipmentListPage() {
                             </button>
                           )}
 
-                          <RoleGuard roles={["admin", "operator"]}>
+                          <RoleGuard permission="shipments:write">
                             <button
                               type="button"
                               onClick={() => handleClone(shipment)}

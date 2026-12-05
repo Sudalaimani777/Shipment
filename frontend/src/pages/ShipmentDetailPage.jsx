@@ -308,7 +308,7 @@ export function ShipmentDetailPage() {
               </button>
             )}
 
-            <RoleGuard roles={["admin", "operator"]}>
+            <RoleGuard permission="shipments:write">
               {canEditDraft && (
                 <Link
                   to={`/shipments/${shipment.id}/edit`}
@@ -326,7 +326,9 @@ export function ShipmentDetailPage() {
               >
                 {busyAction === "clone" ? "Cloning..." : "Clone"}
               </button>
+            </RoleGuard>
 
+            <RoleGuard anyPermission={["shipments:status", "shipments:write"]}>
               {canAdvanceTracking && (
                 <button
                   type="button"
@@ -348,7 +350,9 @@ export function ShipmentDetailPage() {
                   {busyAction === "exception" ? "Simulating..." : "Simulate Exception"}
                 </button>
               )}
+            </RoleGuard>
 
+            <RoleGuard permission="shipments:write">
               {canVoid && (
                 <button
                   type="button"

@@ -5,11 +5,21 @@ import { AppRoutes } from "../src/App";
 import { AuthProvider } from "../src/auth/AuthContext";
 import { ToastProvider } from "../src/components/ToastProvider";
 
-const OPERATOR_USER = {
-  id: "user-op-1",
-  email: "operator@shipmentportal.local",
-  full_name: "Dispatch Operator",
-  role: "operator",
+const DISPATCHER_USER = {
+  id: "user-disp-1",
+  email: "dispatcher@shipmentportal.local",
+  full_name: "Dispatcher",
+  role: "DISPATCHER",
+  permissions: ["shipments:read", "shipments:write", "documents:write"],
+  is_active: true,
+};
+
+const DRIVER_USER = {
+  id: "user-driver-1",
+  email: "driver@shipmentportal.local",
+  full_name: "Driver",
+  role: "DRIVER",
+  permissions: ["shipments:read", "shipments:status"],
   is_active: true,
 };
 
@@ -17,7 +27,8 @@ const VIEWER_USER = {
   id: "user-viewer-1",
   email: "viewer@shipmentportal.local",
   full_name: "Audit Viewer",
-  role: "viewer",
+  role: "VIEWER",
+  permissions: ["shipments:read"],
   is_active: true,
 };
 
@@ -155,7 +166,7 @@ describe("ShipmentListPage (/shipments)", () => {
 
   it("renders all 9 status tabs with counts from counts_by_status and clicking a tab filters by status", async () => {
     const fetchMock = vi.fn().mockImplementation((url) => {
-      if (url.endsWith("/auth/me")) return jsonResponse(OPERATOR_USER);
+      if (url.endsWith("/auth/me")) return jsonResponse(DISPATCHER_USER);
       if (url.endsWith("/warehouses")) return jsonResponse(SAMPLE_WAREHOUSES);
       if (url.endsWith("/carriers")) return jsonResponse(SAMPLE_CARRIERS);
       if (url.includes("/shipments")) {
@@ -208,7 +219,7 @@ describe("ShipmentListPage (/shipments)", () => {
 
   it("updates query params and fetches /shipments when changing search input and carrier filter", async () => {
     const fetchMock = vi.fn().mockImplementation((url) => {
-      if (url.endsWith("/auth/me")) return jsonResponse(OPERATOR_USER);
+      if (url.endsWith("/auth/me")) return jsonResponse(DISPATCHER_USER);
       if (url.endsWith("/warehouses")) return jsonResponse(SAMPLE_WAREHOUSES);
       if (url.endsWith("/carriers")) return jsonResponse(SAMPLE_CARRIERS);
       if (url.includes("/shipments")) {
@@ -328,9 +339,9 @@ describe("ShipmentListPage (/shipments)", () => {
     });
   });
 
-  it("calls POST /shipments/{id}/clone when operator clicks Clone and navigates to edit page", async () => {
+  it("calls POST /shipments/{id}/clone when dispatcher clicks Clone and navigates to edit page", async () => {
     const fetchMock = vi.fn().mockImplementation((url, init) => {
-      if (url.endsWith("/auth/me")) return jsonResponse(OPERATOR_USER);
+      if (url.endsWith("/auth/me")) return jsonResponse(DISPATCHER_USER);
       if (url.endsWith("/warehouses")) return jsonResponse(SAMPLE_WAREHOUSES);
       if (url.endsWith("/carriers")) return jsonResponse(SAMPLE_CARRIERS);
       if (url.endsWith("/shipments/shp-1/clone") && init?.method === "POST") {
@@ -373,7 +384,7 @@ describe("ShipmentListPage (/shipments)", () => {
 
   it("renders pagination controls when total > page_size and fetches requested page", async () => {
     const fetchMock = vi.fn().mockImplementation((url) => {
-      if (url.endsWith("/auth/me")) return jsonResponse(OPERATOR_USER);
+      if (url.endsWith("/auth/me")) return jsonResponse(DISPATCHER_USER);
       if (url.endsWith("/warehouses")) return jsonResponse(SAMPLE_WAREHOUSES);
       if (url.endsWith("/carriers")) return jsonResponse(SAMPLE_CARRIERS);
       if (url.includes("/shipments")) {
@@ -408,7 +419,7 @@ describe("ShipmentListPage (/shipments)", () => {
 
   it("supports warehouse, date, sort filters and Clear Filters button", async () => {
     const fetchMock = vi.fn().mockImplementation((url) => {
-      if (url.endsWith("/auth/me")) return jsonResponse(OPERATOR_USER);
+      if (url.endsWith("/auth/me")) return jsonResponse(DISPATCHER_USER);
       if (url.endsWith("/warehouses")) return jsonResponse(SAMPLE_WAREHOUSES);
       if (url.endsWith("/carriers")) return jsonResponse(SAMPLE_CARRIERS);
       if (url.includes("/shipments")) {
@@ -516,5 +527,35 @@ describe("ShipmentListPage (/shipments)", () => {
     const tablist = screen.getByRole("tablist", { name: /Shipment status/i });
     fireEvent.click(within(tablist).getByRole("tab", { name: /Exception/i }));
     expect(await screen.findByText("No shipments found")).toBeInTheDocument();
+  });
+
+  it("hides + New Shipment and Clone for DRIVER while keeping Export CSV, View, and Download Label", async () => {
+    const fetchMock = vi.fn().mockImplementation((url) => {
+      if (url.endsWith("/auth/me")) return jsonResponse(DRIVER_USER);
+      if (url.endsWith("/warehouses")) return jsonResponse(SAMPLE_WAREHOUSES);
+      if (url.endsWith("/carriers")) return jsonResponse(SAMPLE_CARRIERS);
+      if (url.includes("/shipments")) {
+        return jsonResponse({
+          items: SAMPLE_SHIPMENTS,
+          total: 3,
+          page: 1,
+          page_size: 20,
+          counts_by_status: SAMPLE_COUNTS,
+        });
+      }
+      return jsonResponse({}, 404);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    renderShipmentsRoute(["/shipments"]);
+
+    expect(await screen.findByText("SHP-2026-0001")).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: /\+ New Shipment/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^Clone$/i })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Export CSV/i })).toBeInTheDocument();
+
+    const row1 = screen.getByText("SHP-2026-0001").closest("tr");
+    expect(within(row1).getByRole("link", { name: /^View$/i })).toBeInTheDocument();
+    expect(within(row1).getByRole("button", { name: /Download Label/i })).toBeInTheDocument();
   });
 });

@@ -1,6 +1,6 @@
 import { BrowserRouter, Navigate, Route, Routes, useParams } from "react-router-dom";
 import { AuthProvider } from "./auth/AuthContext";
-import { ProtectedRoute, RoleGuard } from "./auth/RoleGuard";
+import { RequireAuth } from "./auth/RoleGuard";
 import { AppShell } from "./components/AppShell";
 import { ToastProvider } from "./components/ToastProvider";
 import { LoginPage } from "./pages/LoginPage";
@@ -20,9 +20,9 @@ export function AppRoutes() {
       <Route path="/login" element={<LoginPage />} />
       <Route
         element={
-          <ProtectedRoute>
+          <RequireAuth>
             <AppShell />
-          </ProtectedRoute>
+          </RequireAuth>
         }
       >
         <Route index element={<Navigate to="/shipments" replace />} />
@@ -30,17 +30,17 @@ export function AppRoutes() {
         <Route
           path="/shipments/new"
           element={
-            <RoleGuard roles={["admin", "operator"]} fallback={<Navigate to="/shipments" replace />}>
+            <RequireAuth permission="shipments:write" fallback={<Navigate to="/shipments" replace />}>
               <ShipmentCreatePage key="create" />
-            </RoleGuard>
+            </RequireAuth>
           }
         />
         <Route
           path="/shipments/:id/edit"
           element={
-            <RoleGuard roles={["admin", "operator"]} fallback={<Navigate to="/shipments" replace />}>
+            <RequireAuth permission="shipments:write" fallback={<Navigate to="/shipments" replace />}>
               <ShipmentEditRoute />
-            </RoleGuard>
+            </RequireAuth>
           }
         />
         <Route path="/shipments/:id" element={<ShipmentDetailPage />} />

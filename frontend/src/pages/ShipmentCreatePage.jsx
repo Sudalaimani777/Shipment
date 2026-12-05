@@ -153,10 +153,10 @@ export function ShipmentCreatePage() {
   const { id } = useParams();
   const isEditMode = Boolean(id);
   const navigate = useNavigate();
-  const { user } = useAuth();
+  const { hasPermission } = useAuth();
   const { showToast } = useToast();
 
-  const canMutate = user && (user.role === "admin" || user.role === "operator");
+  const canMutate = hasPermission("shipments:write");
 
   const [warehouses, setWarehouses] = useState([]);
   const [presets, setPresets] = useState([]);
@@ -613,13 +613,13 @@ export function ShipmentCreatePage() {
 
   return (
     <RoleGuard
-      roles={["admin", "operator"]}
+      permission="shipments:write"
       fallback={
         <div className="rounded-xl border border-rose-200 bg-rose-50 p-6 text-sm text-rose-900">
           <h1 className="text-lg font-semibold">Access Denied</h1>
           <p className="mt-1">
             You do not have permission to create or edit shipments. Contact an administrator to
-            request operator access.
+            request write access.
           </p>
           <Link
             to="/shipments"
