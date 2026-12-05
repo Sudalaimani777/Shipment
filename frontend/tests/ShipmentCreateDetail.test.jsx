@@ -6,6 +6,21 @@ import { AuthProvider } from "../src/auth/AuthContext";
 import { ToastProvider } from "../src/components/ToastProvider";
 import { ShipmentCreatePage } from "../src/pages/ShipmentCreatePage";
 
+const MANAGER_USER = {
+  id: "user-mgr-1",
+  email: "manager@shipmentportal.local",
+  full_name: "Manager",
+  role: "MANAGER",
+  permissions: [
+    "shipments:read",
+    "shipments:write",
+    "shipments:status",
+    "shipments:delete",
+    "documents:write",
+  ],
+  is_active: true,
+};
+
 const DISPATCHER_USER = {
   id: "user-disp-1",
   email: "dispatcher@shipmentportal.local",
@@ -168,6 +183,21 @@ const BOOKED_SHIPMENT_DETAIL = {
   length_cm: "35.00",
   width_cm: "25.00",
   height_cm: "20.00",
+  shipment_type: "FREIGHT",
+  mode: "AIR",
+  priority: "EXPRESS",
+  packages_count: 2,
+  volumetric_weight_kg: "7.00",
+  driver_name: "Marcus Vance",
+  driver_phone: "+1-555-0199",
+  shipment_date: "2026-04-10",
+  delivery_date: "2026-04-14",
+  base_charge: "25.00",
+  fuel_surcharge: "4.50",
+  insurance_fee: "2.50",
+  tax_amount: "3.20",
+  subtotal_charges: "32.00",
+  total_charges: "35.20",
   carrier_code: "ups",
   service_level: "UPS Ground",
   rate_amount: "11.25",
@@ -369,6 +399,12 @@ describe("ShipmentCreatePage & ShipmentDetailPage", () => {
   it("validates selected rate before booking and calls POST /shipments with book_now: true when rate selected", async () => {
     const fetchMock = vi.fn().mockImplementation((url, init) => {
       if (url.endsWith("/auth/me")) return jsonResponse(DISPATCHER_USER);
+      if (url.includes("/shipments/new-numbers")) {
+        return jsonResponse({
+          shipment_number: "SHP-20260410-PREVIEW1",
+          tracking_number: "TRK-20260410-PREVIEW2",
+        });
+      }
       if (url.includes("/warehouses")) return jsonResponse(SAMPLE_WAREHOUSES);
       if (url.includes("/parcel-presets")) return jsonResponse(SAMPLE_PRESETS);
       if (url.includes("/recipient-addresses")) return jsonResponse(SAMPLE_RECIPIENTS);
@@ -403,12 +439,14 @@ describe("ShipmentCreatePage & ShipmentDetailPage", () => {
       fetchMock.mock.calls.some(([u, init]) => u.endsWith("/shipments") && init?.method === "POST")
     ).toBe(false);
 
-    // Fetch rates, select UPS Ground, then Book & Generate Label
+    // Fetch rates, select UPS Ground, then Book & Generate Label -> Review Summary -> Confirm & Submit
     fireEvent.click(screen.getByRole("button", { name: /Get Rates/i }));
     const upsRadio = await screen.findByRole("radio", { name: /UPS Ground/i });
     fireEvent.click(upsRadio);
 
     fireEvent.click(screen.getByRole("button", { name: /Book & Generate Label/i }));
+    const reviewDialog = await screen.findByRole("dialog", { name: /Review & Submit/i });
+    fireEvent.click(within(reviewDialog).getByRole("button", { name: /Confirm & Submit/i }));
 
     await waitFor(() => {
       const createCall = fetchMock.mock.calls.find(
@@ -476,6 +514,8 @@ describe("ShipmentCreatePage & ShipmentDetailPage", () => {
     fireEvent.click(screen.getByLabelText(/Save recipient to address book/i));
 
     fireEvent.click(screen.getByRole("button", { name: /Save as Draft/i }));
+    const draftReviewDialog = await screen.findByRole("dialog", { name: /Review & Submit/i });
+    fireEvent.click(within(draftReviewDialog).getByRole("button", { name: /Confirm & Submit/i }));
 
     await waitFor(() => {
       const createCall = fetchMock.mock.calls.find(
@@ -502,6 +542,8 @@ describe("ShipmentCreatePage & ShipmentDetailPage", () => {
     fireEvent.click(screen.getByRole("button", { name: /Get Rates/i }));
     fireEvent.click(await screen.findByRole("radio", { name: /UPS Ground/i }));
     fireEvent.click(screen.getByRole("button", { name: /Book & Generate Label/i }));
+    const bookReviewDialog = await screen.findByRole("dialog", { name: /Review & Submit/i });
+    fireEvent.click(within(bookReviewDialog).getByRole("button", { name: /Confirm & Submit/i }));
 
     await waitFor(() => {
       expect(fetchMock).toHaveBeenCalledWith(
@@ -688,6 +730,8 @@ describe("ShipmentCreatePage & ShipmentDetailPage", () => {
     expect(screen.queryByRole("button", { name: /Void Shipment/i })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /Advance Tracking/i })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /Simulate Exception/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Update Status/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Delete Shipment/i })).not.toBeInTheDocument();
   });
 
   it("supports searching saved addresses, saving draft edits via PATCH, cloning from detail page, and guarding /edit from viewers", async () => {
@@ -742,6 +786,8 @@ describe("ShipmentCreatePage & ShipmentDetailPage", () => {
 
     fireEvent.change(screen.getByLabelText(/Order Reference/i), { target: { value: "ORD-UPDATED" } });
     fireEvent.click(screen.getByRole("button", { name: /Save Draft Changes/i }));
+    const editReviewDialog = await screen.findByRole("dialog", { name: /Review & Submit/i });
+    fireEvent.click(within(editReviewDialog).getByRole("button", { name: /Confirm & Submit/i }));
 
     await waitFor(() => {
       const patchCall = fetchMock.mock.calls.find(
@@ -1084,5 +1130,336 @@ describe("ShipmentCreatePage & ShipmentDetailPage", () => {
     expect(await screen.findByRole("heading", { name: /Access Denied/i })).toBeInTheDocument();
     expect(screen.getByRole("link", { name: /Back to Shipments/i })).toBeInTheDocument();
     expect(fetchMock).not.toHaveBeenCalledWith(expect.stringContaining("/warehouses"), expect.anything());
+  });
+
+  it("fetches /shipments/new-numbers, updates live volumetric weight and charges, validates delivery_date >= shipment_date, and confirms via Review Summary", async () => {
+    const fetchMock = vi.fn().mockImplementation((url, init) => {
+      if (url.endsWith("/auth/me")) return jsonResponse(DISPATCHER_USER);
+      if (url.endsWith("/shipments/new-numbers")) {
+        return jsonResponse({
+          shipment_number: "SHP-20260410-NEXT99",
+          tracking_number: "TRK-20260410-NEXT88",
+        });
+      }
+      if (url.includes("/warehouses")) return jsonResponse(SAMPLE_WAREHOUSES);
+      if (url.includes("/parcel-presets")) return jsonResponse(SAMPLE_PRESETS);
+      if (url.includes("/recipient-addresses")) return jsonResponse(SAMPLE_RECIPIENTS);
+      if (url.endsWith("/shipments/rates") && init?.method === "POST") {
+        return jsonResponse(SAMPLE_QUOTES);
+      }
+      if (url.endsWith("/shipments") && init?.method === "POST") {
+        return jsonResponse(BOOKED_SHIPMENT_DETAIL, 201);
+      }
+      if (url.endsWith("/shipments/shp-101")) {
+        return jsonResponse(BOOKED_SHIPMENT_DETAIL);
+      }
+      return jsonResponse({}, 404);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    renderRoute(["/shipments/new"]);
+
+    expect(await screen.findByText(/Next #: SHP-20260410-NEXT99/i)).toBeInTheDocument();
+
+    const warehouseSelect = await screen.findByLabelText(/Origin Warehouse/i);
+    await waitFor(() => expect(warehouseSelect.value).toBe("wh-2"));
+
+    // Classification, packages, driver, dates, charges
+    fireEvent.change(screen.getByLabelText(/Shipment Type/i), { target: { value: "FREIGHT" } });
+    fireEvent.change(screen.getByLabelText(/Transport Mode/i), { target: { value: "AIR" } });
+    fireEvent.change(screen.getByLabelText(/Priority/i), { target: { value: "EXPRESS" } });
+    fireEvent.change(screen.getByLabelText(/Packages Count/i), { target: { value: "2" } });
+    fireEvent.change(screen.getByLabelText(/Driver Name/i), { target: { value: "Marcus Vance" } });
+    fireEvent.change(screen.getByLabelText(/Driver Phone/i), { target: { value: "+1-555-0199" } });
+
+    // Medium box: 35 * 25 * 20 / 5000 = 3.5 kg per package * 2 packages = 7.00 kg volumetric weight
+    fireEvent.change(screen.getByLabelText(/Parcel Preset/i), { target: { value: "preset-2" } });
+    expect(screen.getByTestId("live-volumetric-weight")).toHaveTextContent("7.00 kg");
+
+    // Live charge calculation: base 25 + fuel 4.50 + insurance 2.50 = 32.00 subtotal; + tax 3.20 = 35.20 total
+    fireEvent.change(screen.getByLabelText(/Base Charge/i), { target: { value: "25.00" } });
+    fireEvent.change(screen.getByLabelText(/Fuel Surcharge/i), { target: { value: "4.50" } });
+    fireEvent.change(screen.getByLabelText(/Insurance Fee/i), { target: { value: "2.50" } });
+    fireEvent.change(screen.getByLabelText(/Tax Amount/i), { target: { value: "3.20" } });
+    expect(screen.getByTestId("live-subtotal-charges")).toHaveTextContent("$32.00");
+    expect(screen.getByTestId("live-total-charges")).toHaveTextContent("$35.20");
+
+    fillValidRecipientForm();
+
+    // Invalid date range: delivery_date < shipment_date
+    fireEvent.change(screen.getByLabelText(/Shipment Date/i), { target: { value: "2026-04-15" } });
+    fireEvent.change(screen.getByLabelText(/Delivery Date/i), { target: { value: "2026-04-10" } });
+    fireEvent.click(screen.getByRole("button", { name: /Save as Draft/i }));
+
+    expect(
+      await screen.findByText(/Delivery date must be on or after shipment date/i)
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("dialog", { name: /Review & Submit/i })).not.toBeInTheDocument();
+
+    // Fix date order, get rates, select UPS Ground, open Review Summary, verify summary, and confirm
+    fireEvent.change(screen.getByLabelText(/Delivery Date/i), { target: { value: "2026-04-18" } });
+    fireEvent.click(screen.getByRole("button", { name: /Get Rates/i }));
+    fireEvent.click(await screen.findByRole("radio", { name: /UPS Ground/i }));
+    fireEvent.click(screen.getByRole("button", { name: /Book & Generate Label/i }));
+
+    const dialog = await screen.findByRole("dialog", { name: /Review & Submit/i });
+    expect(within(dialog).getByText(/Main Fulfillment Center/i)).toBeInTheDocument();
+    expect(within(dialog).getByText(/Alice Smith/i)).toBeInTheDocument();
+    expect(within(dialog).getByText(/7\.00 kg/i)).toBeInTheDocument();
+    expect(within(dialog).getByText(/\$35\.20/)).toBeInTheDocument();
+    expect(within(dialog).getByText(/UPS Ground/i)).toBeInTheDocument();
+
+    fireEvent.click(within(dialog).getByRole("button", { name: /Confirm & Submit/i }));
+
+    await waitFor(() => {
+      const postCall = fetchMock.mock.calls.find(
+        ([u, init]) => u.endsWith("/api/v1/shipments") && init?.method === "POST"
+      );
+      expect(postCall).toBeDefined();
+      const body = JSON.parse(postCall[1].body);
+      expect(body).toMatchObject({
+        shipment_type: "FREIGHT",
+        mode: "AIR",
+        priority: "EXPRESS",
+        packages_count: 2,
+        driver_name: "Marcus Vance",
+        driver_phone: "+1-555-0199",
+        shipment_date: "2026-04-15",
+        delivery_date: "2026-04-18",
+        base_charge: 25,
+        fuel_surcharge: 4.5,
+        insurance_fee: 2.5,
+        tax_amount: 3.2,
+      });
+    });
+  });
+
+  it("restores and clears sp_shipment_create_draft in localStorage on /shipments/new and never touches it on /shipments/:id/edit", async () => {
+    localStorage.setItem(
+      "sp_shipment_create_draft",
+      JSON.stringify({
+        originWarehouseId: "wh-1",
+        orderReference: "ORD-LOCAL-77",
+        recipient: {
+          ...BOOKED_SHIPMENT_DETAIL.recipient_snapshot,
+          contact_name: "Draft Local Person",
+        },
+        parcel: {
+          length_cm: "40",
+          width_cm: "20",
+          height_cm: "10",
+          weight_kg: "4.0",
+        },
+        shipmentType: "LTL",
+        mode: "RAIL",
+        priority: "URGENT",
+        packagesCount: "3",
+        driverName: "Local Driver",
+        driverPhone: "+1-555-9999",
+        shipmentDate: "2026-05-01",
+        deliveryDate: "2026-05-05",
+        baseCharge: "10.00",
+        fuelSurcharge: "2.00",
+        insuranceFee: "1.00",
+        taxAmount: "1.30",
+      })
+    );
+
+    const fetchMock = vi.fn().mockImplementation((url, init) => {
+      if (url.endsWith("/auth/me")) return jsonResponse(DISPATCHER_USER);
+      if (url.endsWith("/shipments/new-numbers")) {
+        return jsonResponse({ shipment_number: "SHP-NEW-1", tracking_number: "TRK-NEW-1" });
+      }
+      if (url.includes("/warehouses")) return jsonResponse(SAMPLE_WAREHOUSES);
+      if (url.includes("/parcel-presets")) return jsonResponse(SAMPLE_PRESETS);
+      if (url.includes("/recipient-addresses")) return jsonResponse(SAMPLE_RECIPIENTS);
+      if (url.endsWith("/shipments/shp-draft-202") && (!init?.method || init.method === "GET")) {
+        return jsonResponse(DRAFT_SHIPMENT_DETAIL);
+      }
+      if (url.endsWith("/shipments") && init?.method === "POST") {
+        return jsonResponse(DRAFT_SHIPMENT_DETAIL, 201);
+      }
+      if (url.endsWith("/shipments/shp-draft-202")) {
+        return jsonResponse(DRAFT_SHIPMENT_DETAIL);
+      }
+      return jsonResponse({}, 404);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    // 1) In edit mode, sp_shipment_create_draft is NEVER read or overwritten
+    const getItemSpy = vi.spyOn(Storage.prototype, "getItem");
+    const setItemSpy = vi.spyOn(Storage.prototype, "setItem");
+
+    renderRoute(["/shipments/shp-draft-202/edit"]);
+    expect(await screen.findByRole("heading", { name: /Edit Shipment/i })).toBeInTheDocument();
+    await waitFor(() => {
+      expect(screen.getByLabelText(/Contact Name/i).value).toBe("Alice Smith");
+    });
+    expect(screen.queryByText(/Restored saved local draft/i)).not.toBeInTheDocument();
+    expect(getItemSpy).not.toHaveBeenCalledWith("sp_shipment_create_draft");
+    expect(setItemSpy).not.toHaveBeenCalledWith("sp_shipment_create_draft", expect.anything());
+
+    // 2) On /shipments/new, sp_shipment_create_draft is restored and banner is displayed
+    cleanup();
+    renderRoute(["/shipments/new"]);
+    expect(await screen.findByText(/Restored saved local draft/i)).toBeInTheDocument();
+    expect(screen.getByLabelText(/Contact Name/i).value).toBe("Draft Local Person");
+    expect(screen.getByLabelText(/Order Reference/i).value).toBe("ORD-LOCAL-77");
+    expect(screen.getByLabelText(/Origin Warehouse/i).value).toBe("wh-1");
+    expect(screen.getByLabelText(/Shipment Type/i).value).toBe("LTL");
+
+    // Auto-save updates localStorage on edit
+    fireEvent.change(screen.getByLabelText(/Order Reference/i), { target: { value: "ORD-LOCAL-88" } });
+    await waitFor(() => {
+      const saved = JSON.parse(localStorage.getItem("sp_shipment_create_draft"));
+      expect(saved.orderReference).toBe("ORD-LOCAL-88");
+    });
+
+    // Submitting successfully clears sp_shipment_create_draft
+    fireEvent.click(screen.getByRole("button", { name: /Save as Draft/i }));
+    const reviewDialog = await screen.findByRole("dialog", { name: /Review & Submit/i });
+    fireEvent.click(within(reviewDialog).getByRole("button", { name: /Confirm & Submit/i }));
+
+    await waitFor(() => {
+      expect(localStorage.getItem("sp_shipment_create_draft")).toBeNull();
+    });
+
+    // 3) Clicking Discard Local Draft removes sp_shipment_create_draft and resets form
+    cleanup();
+    localStorage.setItem(
+      "sp_shipment_create_draft",
+      JSON.stringify({
+        orderReference: "ORD-DISCARD-ME",
+        recipient: { contact_name: "Discard Person" },
+      })
+    );
+    renderRoute(["/shipments/new"]);
+    expect(await screen.findByText(/Restored saved local draft/i)).toBeInTheDocument();
+    expect(screen.getByLabelText(/Order Reference/i).value).toBe("ORD-DISCARD-ME");
+
+    fireEvent.click(screen.getByRole("button", { name: /Discard Local Draft/i }));
+    expect(screen.queryByText(/Restored saved local draft/i)).not.toBeInTheDocument();
+    expect(screen.getByLabelText(/Order Reference/i).value).toBe("");
+    expect(localStorage.getItem("sp_shipment_create_draft")).toBeNull();
+  });
+
+  it("displays enhanced fields on ShipmentDetailPage, gates Delete by shipments:delete, and updates status via PATCH /shipments/{id}/status for DRIVER/DISPATCHER", async () => {
+    let currentShipment = structuredClone(BOOKED_SHIPMENT_DETAIL);
+
+    const fetchMock = vi.fn().mockImplementation((url, init) => {
+      if (url.endsWith("/auth/me")) return jsonResponse(DRIVER_USER);
+      if (url.endsWith("/shipments/shp-101") && (!init?.method || init.method === "GET")) {
+        return jsonResponse(currentShipment);
+      }
+      if (url.endsWith("/shipments/shp-101/status") && init?.method === "PATCH") {
+        const body = JSON.parse(init.body);
+        currentShipment = {
+          ...currentShipment,
+          status: body.status,
+          events: [
+            ...currentShipment.events,
+            {
+              id: "evt-status-1",
+              shipment_id: "shp-101",
+              category: "tracking",
+              status: body.status,
+              location: body.location || null,
+              description: `Status updated to ${body.status}`,
+              actor_user_id: "user-driver-1",
+              occurred_at: "2026-04-11T08:00:00Z",
+            },
+          ],
+        };
+        return jsonResponse(currentShipment);
+      }
+      if (url.endsWith("/shipments/shp-101") && init?.method === "DELETE") {
+        return Promise.resolve({ ok: true, status: 204, json: async () => null });
+      }
+      if (url.includes("/warehouses")) return jsonResponse(SAMPLE_WAREHOUSES);
+      if (url.includes("/carriers")) return jsonResponse([]);
+      if (url.includes("/shipments")) {
+        return jsonResponse({
+          items: [],
+          total: 0,
+          page: 1,
+          page_size: 20,
+          counts_by_status: {},
+        });
+      }
+      return jsonResponse({}, 404);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    // 1) DRIVER sees enhanced fields and Update Status, but NOT Delete
+    renderRoute(["/shipments/shp-101"]);
+
+    expect(await screen.findByRole("heading", { name: "SHP-2026-0101" })).toBeInTheDocument();
+    expect(screen.getByText("FREIGHT")).toBeInTheDocument();
+    expect(screen.getByText("AIR")).toBeInTheDocument();
+    expect(screen.getByText("EXPRESS")).toBeInTheDocument();
+    expect(screen.getByText(/7\.00 kg/i)).toBeInTheDocument();
+    expect(screen.getByText(/Marcus Vance/i)).toBeInTheDocument();
+    expect(screen.getByText(/\$32\.00/)).toBeInTheDocument();
+    expect(screen.getByText(/\$35\.20/)).toBeInTheDocument();
+
+    expect(screen.queryByRole("button", { name: /Delete Shipment/i })).not.toBeInTheDocument();
+
+    const statusSelect = screen.getByLabelText(/Next Status/i);
+    expect(within(statusSelect).getByRole("option", { name: /Picked Up/i })).toBeInTheDocument();
+    expect(within(statusSelect).getByRole("option", { name: /Cancelled/i })).toBeInTheDocument();
+
+    fireEvent.change(statusSelect, { target: { value: "picked_up" } });
+    fireEvent.click(screen.getByRole("button", { name: /Update Status/i }));
+
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenCalledWith(
+        "/api/v1/shipments/shp-101/status",
+        expect.objectContaining({
+          method: "PATCH",
+          body: JSON.stringify({ status: "picked_up" }),
+        })
+      );
+    });
+    expect(await screen.findByText("Status updated to picked_up")).toBeInTheDocument();
+
+    // 2) MANAGER sees Delete Shipment, confirms dialog, deletes, and navigates to /shipments
+    cleanup();
+    currentShipment = structuredClone(BOOKED_SHIPMENT_DETAIL);
+    fetchMock.mockImplementation((url, init) => {
+      if (url.endsWith("/auth/me")) return jsonResponse(MANAGER_USER);
+      if (url.endsWith("/shipments/shp-101") && (!init?.method || init.method === "GET")) {
+        return jsonResponse(currentShipment);
+      }
+      if (url.endsWith("/shipments/shp-101") && init?.method === "DELETE") {
+        return Promise.resolve({ ok: true, status: 204, json: async () => null });
+      }
+      if (url.includes("/warehouses")) return jsonResponse(SAMPLE_WAREHOUSES);
+      if (url.includes("/carriers")) return jsonResponse([]);
+      if (url.includes("/shipments")) {
+        return jsonResponse({
+          items: [],
+          total: 0,
+          page: 1,
+          page_size: 20,
+          counts_by_status: {},
+        });
+      }
+      return jsonResponse({}, 404);
+    });
+
+    renderRoute(["/shipments/shp-101"]);
+    fireEvent.click(await screen.findByRole("button", { name: /Delete Shipment/i }));
+
+    const deleteDialog = await screen.findByRole("dialog");
+    expect(within(deleteDialog).getByText(/SHP-2026-0101/i)).toBeInTheDocument();
+    fireEvent.click(within(deleteDialog).getByRole("button", { name: /Confirm Delete/i }));
+
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenCalledWith(
+        "/api/v1/shipments/shp-101",
+        expect.objectContaining({ method: "DELETE" })
+      );
+    });
+    expect(await screen.findByRole("heading", { name: /^Shipments$/i })).toBeInTheDocument();
   });
 });
