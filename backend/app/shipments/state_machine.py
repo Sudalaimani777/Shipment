@@ -25,6 +25,12 @@ ALLOWED_TRANSITIONS: dict[str, frozenset[str]] = {
 }
 
 
+def get_allowed_next_statuses(current_status: str) -> list[str]:
+    """Return allowed next lifecycle statuses for the given status in canonical order."""
+    allowed = ALLOWED_TRANSITIONS.get(current_status, frozenset())
+    return [status for status in ALL_STATUSES if status in allowed]
+
+
 def validate_transition(current_status: str, target_status: str) -> None:
     """Validate that a shipment status transition is permitted by the lifecycle state machine."""
     allowed = ALLOWED_TRANSITIONS.get(current_status)

@@ -5,8 +5,8 @@ from datetime import datetime, timezone
 from decimal import Decimal
 import pytest
 from app.core.errors import AppError
-from app.shipments.models import Shipment
-from app.shipments.state_machine import ALL_STATUSES, validate_transition
+from app.shipments.models import Shipment, ShipmentEvent
+from app.shipments.state_machine import ALL_STATUSES, get_allowed_next_statuses, validate_transition
 from app.warehouses.models import RecipientAddress, Warehouse
 from tests.conftest import auth_headers
 
@@ -100,11 +100,16 @@ def test_shipment_endpoints_require_authentication(client, seed_users):
     fake_id = uuid.uuid4()
     requests = [
         ("GET", "/api/v1/shipments"),
+        ("GET", "/api/v1/shipments/stats"),
+        ("GET", "/api/v1/shipments/new-numbers"),
+        ("GET", "/api/v1/shipments/track/FDX-NOTREAL"),
         ("GET", "/api/v1/shipments/export"),
         ("POST", "/api/v1/shipments/rates"),
         ("POST", "/api/v1/shipments"),
         ("GET", f"/api/v1/shipments/{fake_id}"),
         ("PATCH", f"/api/v1/shipments/{fake_id}"),
+        ("PATCH", f"/api/v1/shipments/{fake_id}/status"),
+        ("DELETE", f"/api/v1/shipments/{fake_id}"),
         ("POST", f"/api/v1/shipments/{fake_id}/book"),
         ("POST", f"/api/v1/shipments/{fake_id}/void"),
         ("POST", f"/api/v1/shipments/{fake_id}/clone"),
@@ -927,4 +932,416 @@ def test_shipment_not_found_and_validation_edge_cases(client, db_session, seed_u
         bad_list = client.get(f"/api/v1/shipments?{bad_query}", headers=dispatcher_headers)
         assert bad_list.status_code == 422
         assert bad_list.json()["error"]["code"] == "VALIDATION_ERROR"
+
+
+def test_get_allowed_next_statuses_returns_expected_transitions():
+    assert get_allowed_next_statuses("draft") == ["label_created", "cancelled"]
+    assert get_allowed_next_statuses("label_created") == ["picked_up", "cancelled"]
+    assert get_allowed_next_statuses("picked_up") == ["in_transit"]
+    assert get_allowed_next_statuses("in_transit") == ["out_for_delivery", "exception"]
+    assert get_allowed_next_statuses("out_for_delivery") == ["exception", "delivered"]
+    assert get_allowed_next_statuses("exception") == ["in_transit", "delivered"]
+    assert get_allowed_next_statuses("delivered") == []
+    assert get_allowed_next_statuses("cancelled") == []
+    assert get_allowed_next_statuses("unknown") == []
+
+
+def test_stats_endpoint_returns_counts_and_total_charges(client, db_session, seed_users):
+    dispatcher_headers = auth_headers(client, "dispatcher@shipmentportal.local", "Dispatcher@123")
+    viewer_headers = auth_headers(client, "viewer@shipmentportal.local", "Viewer@123")
+    wh = _get_default_warehouse(db_session)
+
+    # Empty state
+    empty_res = client.get("/api/v1/shipments/stats", headers=viewer_headers)
+    assert empty_res.status_code == 200
+    empty_data = empty_res.json()
+    assert empty_data["total_shipments"] == 0
+    assert set(empty_data["counts_by_status"].keys()) == set(ALL_STATUSES)
+    assert all(empty_data["counts_by_status"][s] == 0 for s in ALL_STATUSES)
+    assert Decimal(str(empty_data["total_charges"])) == Decimal("0.00")
+    assert empty_data["currency"] == "USD"
+
+    # 1. Draft with manual charges -> total_charges = 120.00 + 12.00 = 132.00
+    s1 = client.post(
+        "/api/v1/shipments",
+        headers=dispatcher_headers,
+        json=_shipment_payload(
+            wh.id,
+            base_charge="100.00",
+            fuel_surcharge="15.00",
+            insurance_fee="5.00",
+            tax_amount="12.00",
+        ),
+    )
+    assert s1.status_code == 201
+
+    # 2. Booked shipment with rate_amount fallback -> total_charges = rate_amount
+    s2 = client.post(
+        "/api/v1/shipments",
+        headers=dispatcher_headers,
+        json=_shipment_payload(
+            wh.id,
+            book_now=True,
+            carrier_code="fedex",
+            service_level="FedEx Ground",
+        ),
+    )
+    assert s2.status_code == 201
+    s2_rate = Decimal(str(s2.json()["rate_amount"]))
+
+    # 3. Booked + picked_up with manual charges -> total_charges = 50.00
+    s3 = client.post(
+        "/api/v1/shipments",
+        headers=dispatcher_headers,
+        json=_shipment_payload(
+            wh.id,
+            book_now=True,
+            carrier_code="ups",
+            service_level="UPS Ground",
+            base_charge="50.00",
+        ),
+    )
+    assert s3.status_code == 201
+    s3_id = s3.json()["id"]
+    assert client.post(f"/api/v1/shipments/{s3_id}/advance-tracking", headers=dispatcher_headers).status_code == 200
+
+    stats_res = client.get("/api/v1/shipments/stats", headers=viewer_headers)
+    assert stats_res.status_code == 200
+    stats = stats_res.json()
+    assert stats["total_shipments"] == 3
+    assert set(stats["counts_by_status"].keys()) == set(ALL_STATUSES)
+    assert stats["counts_by_status"]["draft"] == 1
+    assert stats["counts_by_status"]["label_created"] == 1
+    assert stats["counts_by_status"]["picked_up"] == 1
+    assert stats["counts_by_status"]["delivered"] == 0
+    expected_total = Decimal("132.00") + s2_rate + Decimal("50.00")
+    assert Decimal(str(stats["total_charges"])) == expected_total
+    assert stats["currency"] == "USD"
+
+
+def test_new_numbers_endpoint_requires_shipments_write(client, seed_users):
+    for email, password in (
+        ("admin@shipmentportal.local", "Admin@123"),
+        ("manager@shipmentportal.local", "Manager@123"),
+        ("dispatcher@shipmentportal.local", "Dispatcher@123"),
+    ):
+        headers = auth_headers(client, email, password)
+        res = client.get("/api/v1/shipments/new-numbers", headers=headers)
+        assert res.status_code == 200
+        body = res.json()
+        assert body["shipment_number"].startswith("SHP-")
+        assert len(body["tracking_number"]) >= 8
+
+    for email, password in (
+        ("driver@shipmentportal.local", "Driver@123"),
+        ("viewer@shipmentportal.local", "Viewer@123"),
+    ):
+        headers = auth_headers(client, email, password)
+        res = client.get("/api/v1/shipments/new-numbers", headers=headers)
+        assert res.status_code == 403
+        assert res.json()["error"]["code"] == "FORBIDDEN"
+
+
+def test_track_by_tracking_number_returns_detail_and_404_when_missing(client, db_session, seed_users):
+    dispatcher_headers = auth_headers(client, "dispatcher@shipmentportal.local", "Dispatcher@123")
+    viewer_headers = auth_headers(client, "viewer@shipmentportal.local", "Viewer@123")
+    driver_headers = auth_headers(client, "driver@shipmentportal.local", "Driver@123")
+    wh = _get_default_warehouse(db_session)
+
+    booked = client.post(
+        "/api/v1/shipments",
+        headers=dispatcher_headers,
+        json=_shipment_payload(
+            wh.id,
+            book_now=True,
+            carrier_code="fedex",
+            service_level="FedEx 2Day",
+        ),
+    )
+    assert booked.status_code == 201
+    shipment = booked.json()
+    tracking_no = shipment["tracking_number"]
+
+    exact_res = client.get(f"/api/v1/shipments/track/{tracking_no}", headers=viewer_headers)
+    assert exact_res.status_code == 200
+    assert exact_res.json()["id"] == shipment["id"]
+    assert exact_res.json()["tracking_number"] == tracking_no
+    assert len(exact_res.json()["events"]) == 2
+
+    lower_res = client.get(f"/api/v1/shipments/track/{tracking_no.lower()}", headers=driver_headers)
+    assert lower_res.status_code == 200
+    assert lower_res.json()["id"] == shipment["id"]
+
+    missing_res = client.get("/api/v1/shipments/track/FDX-DOESNOTEXIST", headers=viewer_headers)
+    assert missing_res.status_code == 404
+    assert missing_res.json()["error"]["code"] == "NOT_FOUND"
+
+
+def test_patch_status_allows_driver_valid_transition_and_rejects_invalid_with_409(
+    client, db_session, seed_users
+):
+    dispatcher_headers = auth_headers(client, "dispatcher@shipmentportal.local", "Dispatcher@123")
+    driver_headers = auth_headers(client, "driver@shipmentportal.local", "Driver@123")
+    viewer_headers = auth_headers(client, "viewer@shipmentportal.local", "Viewer@123")
+    wh = _get_default_warehouse(db_session)
+
+    # 1. Viewer cannot update status
+    booked = client.post(
+        "/api/v1/shipments",
+        headers=dispatcher_headers,
+        json=_shipment_payload(
+            wh.id,
+            book_now=True,
+            carrier_code="fedex",
+            service_level="FedEx Ground",
+        ),
+    ).json()
+    sid = booked["id"]
+
+    viewer_res = client.patch(
+        f"/api/v1/shipments/{sid}/status",
+        headers=viewer_headers,
+        json={"status": "picked_up"},
+    )
+    assert viewer_res.status_code == 403
+    assert viewer_res.json()["error"]["code"] == "FORBIDDEN"
+
+    # 2. Driver performs valid transition label_created -> picked_up
+    pickup_res = client.patch(
+        f"/api/v1/shipments/{sid}/status",
+        headers=driver_headers,
+        json={
+            "status": "picked_up",
+            "location": "Austin Dock 4",
+            "description": "Picked up by driver",
+        },
+    )
+    assert pickup_res.status_code == 200
+    pickup_data = pickup_res.json()
+    assert pickup_data["status"] == "picked_up"
+    assert pickup_data["events"][-1]["category"] == "tracking"
+    assert pickup_data["events"][-1]["status"] == "picked_up"
+    assert pickup_data["events"][-1]["location"] == "Austin Dock 4"
+    assert pickup_data["events"][-1]["description"] == "Picked up by driver"
+
+    # Advance to delivered via valid steps
+    assert (
+        client.patch(f"/api/v1/shipments/{sid}/status", headers=driver_headers, json={"status": "in_transit"}).status_code
+        == 200
+    )
+    assert (
+        client.patch(
+            f"/api/v1/shipments/{sid}/status", headers=driver_headers, json={"status": "out_for_delivery"}
+        ).status_code
+        == 200
+    )
+    assert (
+        client.patch(f"/api/v1/shipments/{sid}/status", headers=driver_headers, json={"status": "delivered"}).status_code
+        == 200
+    )
+
+    # 3. Illegal transition delivered -> in_transit returns 409 INVALID_STATE_TRANSITION
+    illegal_res = client.patch(
+        f"/api/v1/shipments/{sid}/status",
+        headers=driver_headers,
+        json={"status": "in_transit"},
+    )
+    assert illegal_res.status_code == 409
+    assert illegal_res.json()["error"]["code"] == "INVALID_STATE_TRANSITION"
+    assert client.get(f"/api/v1/shipments/{sid}", headers=driver_headers).json()["status"] == "delivered"
+
+    # 4. Transition to cancelled sets voided_at
+    draft = client.post("/api/v1/shipments", headers=dispatcher_headers, json=_shipment_payload(wh.id)).json()
+    cancel_res = client.patch(
+        f"/api/v1/shipments/{draft['id']}/status",
+        headers=dispatcher_headers,
+        json={"status": "cancelled"},
+    )
+    assert cancel_res.status_code == 200
+    assert cancel_res.json()["status"] == "cancelled"
+    assert cancel_res.json()["voided_at"] is not None
+
+    # 5. Missing shipment -> 404
+    missing_res = client.patch(
+        f"/api/v1/shipments/{uuid.uuid4()}/status",
+        headers=driver_headers,
+        json={"status": "picked_up"},
+    )
+    assert missing_res.status_code == 404
+    assert missing_res.json()["error"]["code"] == "NOT_FOUND"
+
+
+def test_delete_shipment_allowed_for_admin_and_manager_only(client, db_session, seed_users):
+    admin_headers = auth_headers(client, "admin@shipmentportal.local", "Admin@123")
+    manager_headers = auth_headers(client, "manager@shipmentportal.local", "Manager@123")
+    dispatcher_headers = auth_headers(client, "dispatcher@shipmentportal.local", "Dispatcher@123")
+    driver_headers = auth_headers(client, "driver@shipmentportal.local", "Driver@123")
+    viewer_headers = auth_headers(client, "viewer@shipmentportal.local", "Viewer@123")
+    wh = _get_default_warehouse(db_session)
+
+    s_admin = client.post("/api/v1/shipments", headers=dispatcher_headers, json=_shipment_payload(wh.id)).json()["id"]
+    s_mgr = client.post("/api/v1/shipments", headers=dispatcher_headers, json=_shipment_payload(wh.id)).json()["id"]
+
+    # Dispatcher, Driver, Viewer receive 403 FORBIDDEN
+    for headers in (dispatcher_headers, driver_headers, viewer_headers):
+        res = client.delete(f"/api/v1/shipments/{s_admin}", headers=headers)
+        assert res.status_code == 403
+        assert res.json()["error"]["code"] == "FORBIDDEN"
+
+    # Admin deletes -> 204 and subsequent GET -> 404
+    del_admin = client.delete(f"/api/v1/shipments/{s_admin}", headers=admin_headers)
+    assert del_admin.status_code == 204
+    assert del_admin.content == b""
+    assert db_session.query(ShipmentEvent).filter_by(shipment_id=uuid.UUID(s_admin)).count() == 0
+    get_after_admin = client.get(f"/api/v1/shipments/{s_admin}", headers=admin_headers)
+    assert get_after_admin.status_code == 404
+    assert get_after_admin.json()["error"]["code"] == "NOT_FOUND"
+
+    # Manager deletes -> 204 and subsequent GET -> 404
+    del_mgr = client.delete(f"/api/v1/shipments/{s_mgr}", headers=manager_headers)
+    assert del_mgr.status_code == 204
+    get_after_mgr = client.get(f"/api/v1/shipments/{s_mgr}", headers=manager_headers)
+    assert get_after_mgr.status_code == 404
+
+    # Deleting missing shipment -> 404
+    del_missing = client.delete(f"/api/v1/shipments/{uuid.uuid4()}", headers=admin_headers)
+    assert del_missing.status_code == 404
+    assert del_missing.json()["error"]["code"] == "NOT_FOUND"
+
+
+def test_create_shipment_validates_delivery_date_and_recomputes_volumetric_and_charges(
+    client, db_session, seed_users
+):
+    dispatcher_headers = auth_headers(client, "dispatcher@shipmentportal.local", "Dispatcher@123")
+    wh = _get_default_warehouse(db_session)
+
+    # Reject delivery_date < shipment_date (422)
+    bad_dates = client.post(
+        "/api/v1/shipments",
+        headers=dispatcher_headers,
+        json=_shipment_payload(
+            wh.id,
+            shipment_date="2026-12-10",
+            delivery_date="2026-12-05",
+        ),
+    )
+    assert bad_dates.status_code == 422
+    assert bad_dates.json()["error"]["code"] == "VALIDATION_ERROR"
+
+    # Reject negative charges and packages_count < 1 (422)
+    for invalid_overrides in (
+        {"base_charge": "-1.00"},
+        {"fuel_surcharge": "-0.01"},
+        {"insurance_fee": "-5.00"},
+        {"tax_amount": "-2.00"},
+        {"packages_count": 0},
+        {"shipment_type": "DRONE"},
+        {"mode": "SPACE"},
+        {"priority": "SUPER"},
+    ):
+        bad_res = client.post(
+            "/api/v1/shipments",
+            headers=dispatcher_headers,
+            json=_shipment_payload(wh.id, **invalid_overrides),
+        )
+        assert bad_res.status_code == 422, f"Expected 422 for {invalid_overrides}, got {bad_res.status_code}"
+        assert bad_res.json()["error"]["code"] == "VALIDATION_ERROR"
+
+    # Create with enhanced fields and verify recompute() values
+    # Volumetric = ((40 * 30 * 20) / 5000) * 3 = 4.8 * 3 = 14.40
+    # Subtotal = 100.00 + 15.50 + 4.50 = 120.00; total = 120.00 + 12.00 = 132.00
+    created_res = client.post(
+        "/api/v1/shipments",
+        headers=dispatcher_headers,
+        json=_shipment_payload(
+            wh.id,
+            length_cm="40.00",
+            width_cm="30.00",
+            height_cm="20.00",
+            shipment_type="FREIGHT",
+            mode="AIR",
+            priority="EXPRESS",
+            packages_count=3,
+            driver_name="Sam Driver",
+            driver_phone="+1-555-7777",
+            shipment_date="2026-12-06",
+            delivery_date="2026-12-10",
+            base_charge="100.00",
+            fuel_surcharge="15.50",
+            insurance_fee="4.50",
+            tax_amount="12.00",
+        ),
+    )
+    assert created_res.status_code == 201
+    created = created_res.json()
+    assert created["shipment_type"] == "FREIGHT"
+    assert created["mode"] == "AIR"
+    assert created["priority"] == "EXPRESS"
+    assert created["packages_count"] == 3
+    assert created["driver_name"] == "Sam Driver"
+    assert created["driver_phone"] == "+1-555-7777"
+    assert created["shipment_date"] == "2026-12-06"
+    assert created["delivery_date"] == "2026-12-10"
+    assert Decimal(str(created["volumetric_weight_kg"])) == Decimal("14.40")
+    assert Decimal(str(created["subtotal_charges"])) == Decimal("120.00")
+    assert Decimal(str(created["total_charges"])) == Decimal("132.00")
+
+    # Summary listing also returns all new fields + computed fields
+    listed = client.get("/api/v1/shipments", headers=dispatcher_headers).json()["items"][0]
+    assert listed["shipment_type"] == "FREIGHT"
+    assert Decimal(str(listed["volumetric_weight_kg"])) == Decimal("14.40")
+    assert Decimal(str(listed["total_charges"])) == Decimal("132.00")
+
+    # Partial PATCH rejecting delivery_date < existing shipment_date (422)
+    bad_patch_date = client.patch(
+        f"/api/v1/shipments/{created['id']}",
+        headers=dispatcher_headers,
+        json={"delivery_date": "2026-12-01"},
+    )
+    assert bad_patch_date.status_code == 422
+    assert bad_patch_date.json()["error"]["code"] == "VALIDATION_ERROR"
+
+    # Explicit null on non-nullable new fields rejected (422)
+    for null_field in ("shipment_type", "mode", "priority", "packages_count", "base_charge"):
+        bad_null = client.patch(
+            f"/api/v1/shipments/{created['id']}",
+            headers=dispatcher_headers,
+            json={null_field: None},
+        )
+        assert bad_null.status_code == 422
+        assert bad_null.json()["error"]["code"] == "VALIDATION_ERROR"
+
+    # PATCH updates packages_count and charges and recomputes
+    patched_res = client.patch(
+        f"/api/v1/shipments/{created['id']}",
+        headers=dispatcher_headers,
+        json={"packages_count": 4, "base_charge": "200.00"},
+    )
+    assert patched_res.status_code == 200
+    patched = patched_res.json()
+    assert Decimal(str(patched["volumetric_weight_kg"])) == Decimal("19.20")
+    assert Decimal(str(patched["subtotal_charges"])) == Decimal("220.00")
+    assert Decimal(str(patched["total_charges"])) == Decimal("232.00")
+
+    # Clone preserves config fields, clears carrier/rate, and calls recompute()
+    cloned_res = client.post(f"/api/v1/shipments/{created['id']}/clone", headers=dispatcher_headers)
+    assert cloned_res.status_code == 201
+    cloned = cloned_res.json()
+    assert cloned["shipment_type"] == "FREIGHT"
+    assert cloned["packages_count"] == 4
+    assert Decimal(str(cloned["volumetric_weight_kg"])) == Decimal("19.20")
+    assert Decimal(str(cloned["total_charges"])) == Decimal("232.00")
+
+    # Book draft with zero itemized charges uses rate_amount fallback via recompute()
+    plain_draft = client.post("/api/v1/shipments", headers=dispatcher_headers, json=_shipment_payload(wh.id)).json()
+    assert Decimal(str(plain_draft["total_charges"])) == Decimal("0.00")
+    booked = client.post(
+        f"/api/v1/shipments/{plain_draft['id']}/book",
+        headers=dispatcher_headers,
+        json={"carrier_code": "fedex", "service_level": "FedEx Ground"},
+    )
+    assert booked.status_code == 200
+    booked_data = booked.json()
+    assert Decimal(str(booked_data["total_charges"])) == Decimal(str(booked_data["rate_amount"]))
+    assert Decimal(str(booked_data["volumetric_weight_kg"])) == Decimal("1.80")
 

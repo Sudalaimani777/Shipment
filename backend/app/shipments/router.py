@@ -12,15 +12,18 @@ from app.shipments.repository import ShipmentRepository
 from app.shipments.schemas import (
     AdvanceTrackingRequest,
     BookShipmentRequest,
+    NewNumbersOut,
     RateQuoteOut,
     RateQuoteRequest,
     ShipmentCreate,
     ShipmentDetailOut,
     ShipmentFilterParams,
     ShipmentListOut,
+    ShipmentStatsOut,
     ShipmentUpdate,
     SortDirection,
     SortField,
+    StatusUpdateRequest,
 )
 from app.shipments.service import ShipmentService
 from app.warehouses.repository import RecipientAddressRepository, WarehouseRepository
@@ -109,6 +112,34 @@ def create_shipment(
     return service.create_shipment(payload, current_user)
 
 
+@router.get("/shipments/stats", response_model=ShipmentStatsOut)
+def get_shipment_stats(
+    _user: User = Depends(require_permissions("shipments:read")),
+    service: ShipmentService = Depends(get_shipment_service),
+) -> ShipmentStatsOut:
+    """Return aggregate shipment counts and total charges for dashboard KPIs (shipments:read)."""
+    return service.get_stats()
+
+
+@router.get("/shipments/new-numbers", response_model=NewNumbersOut)
+def preview_new_numbers(
+    _user: User = Depends(require_permissions("shipments:write")),
+    service: ShipmentService = Depends(get_shipment_service),
+) -> NewNumbersOut:
+    """Generate preview shipment and tracking number strings (shipments:write)."""
+    return service.preview_new_numbers()
+
+
+@router.get("/shipments/track/{tracking_number}", response_model=ShipmentDetailOut)
+def track_shipment_by_number(
+    tracking_number: str,
+    _user: User = Depends(require_permissions("shipments:read")),
+    service: ShipmentService = Depends(get_shipment_service),
+) -> Shipment:
+    """Look up a shipment and its tracking timeline by tracking number (shipments:read)."""
+    return service.track_by_number(tracking_number)
+
+
 @router.get("/shipments/{shipment_id}", response_model=ShipmentDetailOut)
 def get_shipment(
     shipment_id: UUID,
@@ -128,6 +159,30 @@ def update_shipment(
 ) -> Shipment:
     """Update a draft shipment (shipments:write permission)."""
     return service.update_shipment(shipment_id, payload, current_user)
+
+
+@router.patch("/shipments/{shipment_id}/status", response_model=ShipmentDetailOut)
+def update_shipment_status(
+    shipment_id: UUID,
+    payload: StatusUpdateRequest,
+    current_user: User = Depends(
+        require_permissions(any_of=("shipments:status", "shipments:write"))
+    ),
+    service: ShipmentService = Depends(get_shipment_service),
+) -> Shipment:
+    """Transition a shipment directly to a valid next status (shipments:status or shipments:write)."""
+    return service.update_status(shipment_id, payload, current_user)
+
+
+@router.delete("/shipments/{shipment_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_shipment(
+    shipment_id: UUID,
+    _user: User = Depends(require_permissions("shipments:delete")),
+    service: ShipmentService = Depends(get_shipment_service),
+) -> Response:
+    """Delete a shipment and its cascaded events (shipments:delete permission)."""
+    service.delete_shipment(shipment_id)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 @router.post("/shipments/{shipment_id}/book", response_model=ShipmentDetailOut)
