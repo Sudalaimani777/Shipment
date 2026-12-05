@@ -1,4 +1,4 @@
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from decimal import Decimal
 import uuid
 import bcrypt
@@ -6,6 +6,7 @@ from alembic import command
 from alembic.config import Config
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, inspect, text
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import sessionmaker
 from app import main as app_main
 from app.auth.models import Role, User
@@ -314,3 +315,176 @@ def test_lifespan_seeds_only_when_roles_table_exists(tmp_path, monkeypatch):
             assert session.query(User).count() == 5
     finally:
         test_eng.dispose()
+
+
+def _make_shipment(admin_id: uuid.UUID, warehouse_id: uuid.UUID, **overrides) -> Shipment:
+    defaults = dict(
+        shipment_number=f"SHP-20261205-{uuid.uuid4().hex[:6].upper()}",
+        order_reference="ORD-2001",
+        status="draft",
+        origin_warehouse_id=warehouse_id,
+        origin_snapshot={"code": "WH-MAIN", "city": "Chicago"},
+        recipient_snapshot={"contact_name": "Jane Doe", "city": "Austin"},
+        weight_kg=Decimal("2.50"),
+        length_cm=Decimal("50.00"),
+        width_cm=Decimal("40.00"),
+        height_cm=Decimal("30.00"),
+        created_by=admin_id,
+    )
+    defaults.update(overrides)
+    return Shipment(**defaults)
+
+
+def test_shipment_recompute_calculates_volumetric_and_charges():
+    admin_id = uuid.uuid4()
+    warehouse_id = uuid.uuid4()
+
+    # Volumetric = (50 * 40 * 30 / 5000) * 2 = 12 * 2 = 24.00
+    # Subtotal = 100.00 + 15.50 + 4.50 = 120.00; total = 120.00 + 12.00 = 132.00
+    s1 = _make_shipment(
+        admin_id,
+        warehouse_id,
+        packages_count=2,
+        base_charge=Decimal("100.00"),
+        fuel_surcharge=Decimal("15.50"),
+        insurance_fee=Decimal("4.50"),
+        tax_amount=Decimal("12.00"),
+        rate_amount=Decimal("99.00"),
+    )
+    s1.recompute()
+    assert s1.volumetric_weight_kg == Decimal("24.00")
+    assert s1.subtotal_charges == Decimal("120.00")
+    assert s1.total_charges == Decimal("132.00")
+
+    # Fallback to rate_amount when itemized charges and tax are zero
+    s2 = _make_shipment(
+        admin_id,
+        warehouse_id,
+        length_cm=Decimal("30.00"),
+        width_cm=Decimal("20.00"),
+        height_cm=Decimal("15.00"),
+        packages_count=1,
+        base_charge=Decimal("0.00"),
+        fuel_surcharge=Decimal("0.00"),
+        insurance_fee=Decimal("0.00"),
+        tax_amount=Decimal("0.00"),
+        rate_amount=Decimal("45.25"),
+    )
+    s2.recompute()
+    assert s2.volumetric_weight_kg == Decimal("1.80")
+    assert s2.subtotal_charges == Decimal("0.00")
+    assert s2.total_charges == Decimal("45.25")
+
+    # Zero total when neither itemized charges nor rate_amount are positive
+    s3 = _make_shipment(
+        admin_id,
+        warehouse_id,
+        base_charge=Decimal("0.00"),
+        fuel_surcharge=Decimal("0.00"),
+        insurance_fee=Decimal("0.00"),
+        tax_amount=Decimal("0.00"),
+        rate_amount=None,
+    )
+    s3.recompute()
+    assert s3.total_charges == Decimal("0.00")
+
+
+def test_shipment_check_constraints_reject_invalid_values(db_session):
+    import pytest
+
+    seed_defaults(db_session)
+    admin = db_session.query(User).filter_by(role="ADMIN").one()
+    warehouse = db_session.query(Warehouse).filter_by(is_default=True).one()
+
+    # 1. packages_count = 0 violates ck_shipments_packages_positive
+    bad_packages = _make_shipment(admin.id, warehouse.id, packages_count=0)
+    db_session.add(bad_packages)
+    with pytest.raises(IntegrityError):
+        db_session.commit()
+    db_session.rollback()
+
+    # 2. base_charge < 0 violates ck_shipments_base_charge_nonneg
+    bad_charge = _make_shipment(admin.id, warehouse.id, base_charge=Decimal("-1.00"))
+    db_session.add(bad_charge)
+    with pytest.raises(IntegrityError):
+        db_session.commit()
+    db_session.rollback()
+
+    # 3. delivery_date < shipment_date violates ck_shipments_delivery_after_ship_date
+    bad_dates = _make_shipment(
+        admin.id,
+        warehouse.id,
+        shipment_date=date(2026, 12, 10),
+        delivery_date=date(2026, 12, 5),
+    )
+    db_session.add(bad_dates)
+    with pytest.raises(IntegrityError):
+        db_session.commit()
+    db_session.rollback()
+
+
+def test_alembic_0003_adds_shipment_columns_and_constraints(tmp_path):
+    db_file = tmp_path / "alembic_0003_cycle.db"
+    db_url = f"sqlite:///{db_file.as_posix()}"
+
+    cfg = Config(str(BACKEND_ROOT / "alembic.ini"))
+    cfg.set_main_option("script_location", str(BACKEND_ROOT / "alembic"))
+    cfg.set_main_option("sqlalchemy.url", db_url)
+
+    command.upgrade(cfg, "0002_roles_and_permissions")
+    command.upgrade(cfg, "head")
+
+    expected_new_cols = {
+        "shipment_type",
+        "mode",
+        "priority",
+        "packages_count",
+        "volumetric_weight_kg",
+        "driver_name",
+        "driver_phone",
+        "shipment_date",
+        "delivery_date",
+        "base_charge",
+        "fuel_surcharge",
+        "insurance_fee",
+        "tax_amount",
+        "subtotal_charges",
+        "total_charges",
+    }
+    expected_checks = {
+        "ck_shipments_weight_positive",
+        "ck_shipments_length_positive",
+        "ck_shipments_width_positive",
+        "ck_shipments_height_positive",
+        "ck_shipments_packages_positive",
+        "ck_shipments_volumetric_nonneg",
+        "ck_shipments_base_charge_nonneg",
+        "ck_shipments_fuel_surcharge_nonneg",
+        "ck_shipments_insurance_fee_nonneg",
+        "ck_shipments_tax_amount_nonneg",
+        "ck_shipments_subtotal_nonneg",
+        "ck_shipments_total_nonneg",
+        "ck_shipments_delivery_after_ship_date",
+    }
+
+    engine = create_engine(db_url)
+    try:
+        inspector = inspect(engine)
+        cols = {c["name"] for c in inspector.get_columns("shipments")}
+        assert expected_new_cols.issubset(cols)
+        checks = {ck["name"] for ck in inspector.get_check_constraints("shipments")}
+        assert expected_checks.issubset(checks)
+
+        command.downgrade(cfg, "0002_roles_and_permissions")
+        inspector = inspect(engine)
+        cols_after_down = {c["name"] for c in inspector.get_columns("shipments")}
+        assert expected_new_cols.isdisjoint(cols_after_down)
+        checks_after_down = {ck["name"] for ck in inspector.get_check_constraints("shipments")}
+        assert expected_checks.isdisjoint(checks_after_down)
+
+        command.upgrade(cfg, "head")
+        inspector = inspect(engine)
+        cols_reup = {c["name"] for c in inspector.get_columns("shipments")}
+        assert expected_new_cols.issubset(cols_reup)
+    finally:
+        engine.dispose()
